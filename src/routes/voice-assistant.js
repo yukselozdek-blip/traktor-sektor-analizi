@@ -4,7 +4,7 @@
 // Müşteri akışı: tarayıcı konuşmayı yazıya çevirir (ya da ses kaydını /api/voice/transcribe'a yollar),
 // /api/voice/ask yöneticinin seçtiği modeli çağırır; model uygulama verisi için mevcut asistan motorunu
 // (resolveAssistantQuestion) "query_app_data" aracı olarak, dünya bilgisi için web aramasını kullanır.
-// Cevap tarayıcıda sesli okunur (ya da /api/voice/speak ile OpenAI sesiyle).
+// Cevap tarayıcıda sesli okunur (ya da /api/voice/speak ile sunucuda OpenAI veya MiniMax sesiyle; hata olursa tarayıcı sesi).
 // Yönetici modeli/anahtarı girmediyse asistan mevcut motorla (yalnızca uygulama verisi) çalışmaya devam eder.
 //
 // Güvenlik: oturum + paket özelliği + AI kotası + dakikalık hız sınırı + günlük limit. Anahtarlar istemciye
@@ -14,7 +14,7 @@ const rateLimit = require('express-rate-limit');
 const { logRouteError } = require('../lib/log-error');
 const { logAdminAudit } = require('../lib/admin-audit');
 const { requirePermission } = require('../middleware/permissions');
-const { createAiSettingsStore, PROVIDERS, TTS_VOICES, redactSecrets } = require('../lib/ai-settings');
+const { createAiSettingsStore, PROVIDERS, TTS_VOICES, MINIMAX_TTS_MODELS, MINIMAX_VOICES, MINIMAX_REGIONS, redactSecrets } = require('../lib/ai-settings');
 const providers = require('../lib/ai-providers');
 const { toSpeechText, buildSystemPrompt, LANGS } = require('../lib/voice-text');
 
@@ -25,12 +25,30 @@ const SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_SESSIONS = 5000;
 const ANSWER_TTL_MS = 15 * 60 * 1000;
 const MAX_SPEAK_PER_ANSWER = 2;
+const MAX_SPEAK_CHARS = 3000;
+const SERVER_TTS = ['openai', 'minimax'];
+const VOICE_SAMPLES = {
+    tr: 'Merhaba, ben Tarım Traktör asistanıyım. Traktör pazarıyla ilgili sorularınızı yanıtlayabilirim.',
+    en: 'Hello, I am the Tarım Traktör assistant. I can answer your questions about the tractor market.',
+    zh: '您好，我是拖拉机市场助手，可以回答您关于拖拉机市场的问题。'
+};
 const AUDIO_MIME_RE = /^audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)(;\s*codecs=[\w.,"' -]+)?$/i;
 
 module.exports = function registerVoiceAssistant(app, ctx) {
     const { pool, authMiddleware, requireFeature, requireAiQuota, recordAiUsage, resolveAssistantQuestion, getLatestSalesPeriod, legacyEngineKeySet } = ctx;
     const store = ctx.aiSettingsStore || createAiSettingsStore(pool);
     const runChat = ctx.runChat || providers.runChat;
+    const speakMinimax = ctx.speakMinimax || providers.speakMinimax;
+
+    // Sunucu tarafı seslendirme: yöneticinin seçtiği sağlayıcı. Döner: mp3 Buffer.
+    async function synthesize(cfg, text, lang) {
+        if (cfg.ttsMode === 'minimax') {
+            const m = cfg.minimaxTts;
+            const r = await speakMinimax({ key: m.key, host: m.host, model: m.model, voiceId: m.voices[lang] || m.voices.tr, lang }, text);
+            return r.audio;
+        }
+        return providers.speak(cfg.voiceKey, text, cfg.ttsVoice);
+    }
     const featureGate = () => requireFeature('ai_insights', 'ai_insights_limited');
 
     // ---------- bellek içi oturumlar (kullanıcıya özel, kimlik sunucuda türetilir) ----------
@@ -120,7 +138,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 ok: true,
                 mode: cfg.configured ? 'ai' : 'basic',
                 stt: cfg.configured && cfg.sttMode === 'openai' ? 'server' : 'browser',
-                tts: cfg.configured && cfg.ttsMode === 'openai' ? 'server' : 'browser',
+                tts: cfg.configured && SERVER_TTS.includes(cfg.ttsMode) ? 'server' : 'browser',
                 web_search: !!(cfg.configured && cfg.webSearch),
                 max_chars: MAX_TEXT_CHARS
             });
@@ -223,15 +241,15 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             if (!a || a.userId !== req.user.id || Date.now() - a.ts > ANSWER_TTL_MS) return res.status(404).json({ ok: false, error: 'Cevap bulunamadı' });
             if (a.spoken >= MAX_SPEAK_PER_ANSWER) return res.status(429).json({ ok: false, error: 'Bu cevap zaten seslendirildi' });
             const cfg = await store.getRuntime();
-            if (!cfg.configured || cfg.ttsMode !== 'openai') return res.status(409).json({ ok: false, error: 'Sunucu tarafı seslendirme kapalı' });
+            if (!cfg.configured || !SERVER_TTS.includes(cfg.ttsMode)) return res.status(409).json({ ok: false, error: 'Sunucu tarafı seslendirme kapalı' });
             a.spoken++;
-            const audio = await providers.speak(cfg.voiceKey, a.text.slice(0, 3000), cfg.ttsVoice);
+            const audio = await synthesize(cfg, a.text.slice(0, MAX_SPEAK_CHARS), a.lang);
             res.set('Content-Type', 'audio/mpeg');
             res.set('Cache-Control', 'no-store');
             res.send(audio);
         } catch (err) {
             if (err instanceof providers.ProviderError) {
-                console.error(`voice speak provider error: status=${err.status} detail=${err.detail}`);
+                console.error(`voice speak provider error: mode=tts status=${err.status} detail=${err.detail}`);
                 return res.status(502).json({ ok: false, error: 'Cevap seslendirilemedi' });
             }
             logRouteError(req, err, 'POST /api/voice/speak');
@@ -249,8 +267,12 @@ module.exports = function registerVoiceAssistant(app, ctx) {
         providers: Object.entries(PROVIDERS).map(([key, p]) => ({
             key, label: p.label, models: p.models, web_search: p.web_search, needs_base_url: !!p.needs_base_url, key_hint: p.key_hint
         })),
-        tts_voices: TTS_VOICES
+        tts_voices: TTS_VOICES,
+        minimax_tts_models: MINIMAX_TTS_MODELS,
+        minimax_voices: MINIMAX_VOICES,
+        minimax_regions: Object.keys(MINIMAX_REGIONS)
     });
+    const adminVoiceLimiter = userLimiter('admin-voice-test', 10, 'Çok fazla ses denemesi. Bir dakika sonra tekrar deneyin.');
 
     app.get('/api/admin/console/ai-settings', authMiddleware, requirePermission('ai.manage'), async (req, res) => {
         try {
@@ -297,6 +319,30 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 return res.json({ ok: false, error: `Sağlayıcı ${err.status} döndü: ${redactSecrets(err.detail)}`, elapsed_ms: Date.now() - t0 });
             }
             logRouteError(req, err, 'POST /api/admin/console/ai-settings/test');
+            res.status(500).json({ ok: false, error: 'Sunucu hatası' });
+        }
+    });
+
+    // Kayıtlı MiniMax ses ayarlarıyla kısa bir örnek cümle seslendirir (sağlayıcıda çok küçük bir ücret doğurur).
+    app.post('/api/admin/console/ai-settings/test-voice', authMiddleware, requirePermission('ai.manage'), adminVoiceLimiter, async (req, res) => {
+        try {
+            const lang = req.body && LANGS[req.body.lang] ? req.body.lang : 'tr';
+            const cfg = await store.getRuntime();
+            const m = cfg.minimaxTts;
+            if (!m || !m.key || !m.host) {
+                return res.status(400).json({ ok: false, error: 'MiniMax anahtarı yok. Ana sağlayıcı MiniMax değilse ayrı bir MiniMax anahtarı girip kaydedin.' });
+            }
+            const voiceId = m.voices[lang];
+            const r = await speakMinimax({ key: m.key, host: m.host, model: m.model, voiceId, lang }, VOICE_SAMPLES[lang]);
+            await logAdminAudit(pool, req, 'ai_settings.test_voice', 'ai_settings', '1', { ok: true, model: m.model, voice: voiceId, lang });
+            res.set('Content-Type', 'audio/mpeg');
+            res.set('Cache-Control', 'no-store');
+            res.send(r.audio);
+        } catch (err) {
+            if (err instanceof providers.ProviderError) {
+                return res.status(502).json({ ok: false, error: `MiniMax ${err.status} döndü: ${redactSecrets(err.detail)}` });
+            }
+            logRouteError(req, err, 'POST /api/admin/console/ai-settings/test-voice');
             res.status(500).json({ ok: false, error: 'Sunucu hatası' });
         }
     });
