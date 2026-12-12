@@ -31,10 +31,10 @@ function safeDetail(detail, cfg) {
 // Asistanın uygulama verisine eriştiği araç (şema). Çalıştırma işlevi çağrı yerinde eklenir.
 const QUERY_TOOL = {
     name: 'query_app_data',
-    description: 'Queries the Traktör Sektör Analizi database: Turkish tractor registrations (TÜİK) by brand, model, province, region, HP segment, drive type and year; market share; trends; revenue estimates; technical specifications. Input one precise data question in Turkish. Returns a Turkish answer with figures.',
+    description: 'Queries the Traktör Sektör Analizi database for what query_sales cannot answer: prices, revenue estimates, technical specifications, dealers and other non-sales details. Never use it for units sold, totals, market share, rankings, trends or province figures; use query_sales for those, because only query_sales shows the figures on screen. Input one precise question in Turkish. Returns a Turkish answer.',
     parameters: {
         type: 'object',
-        properties: { question: { type: 'string', description: 'One precise data question in Turkish, e.g. "2025 yılında en çok satan 5 marka"' } },
+        properties: { question: { type: 'string', description: 'One precise question in Turkish, e.g. "New Holland TD5.110 fiyatı ne kadar?"' } },
         required: ['question']
     }
 };
@@ -80,6 +80,8 @@ module.exports = function registerVoiceAssistant(app, ctx) {
         : (cfg.sttMode === 'openai' ? 'openai' : (cfg.geminiTts && cfg.geminiTts.key ? 'gemini' : null));
     const lexicon = ctx.pronunciationStore || createPronunciationStore(pool);
     const salesQuery = ctx.salesQuery || salesLib.createSalesQuery(pool);
+    // Sorudan marka ve il bulan yardımcılar (server.js): genel veri aracına sorulan satış sorusunun görseli için.
+    const questionHelpers = ctx.questionHelpers || null;
 
     // Verideki en son dönem: her soruda iki sorgu yerine bir dakikalık önbellek. Sunucudaki iki farklı biçim
     // ({ year, month } ya da { maxYear, maxMonth }) tek biçime getirilir.
@@ -123,7 +125,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
         try {
             const r = await salesQuery.run(args || {}, latest);
             let visual = null;
-            try { visual = salesVisual(r, args && args.template); } catch (err) { console.error('voice sales visual error:', err && err.message); }
+            try { visual = salesVisual(r, args && args.template, args && args.views); } catch (err) { console.error('voice sales visual error:', err && err.message); }
             return { text: String((r && r.text) || 'Veri bulunamadı.').slice(0, 6000), visual };
         } catch (err) {
             console.error('voice sales query error:', err && err.message);
@@ -132,6 +134,20 @@ module.exports = function registerVoiceAssistant(app, ctx) {
     }
     async function runSalesTool(args, latest) {
         return (await runSalesQuery(args, latest)).text;
+    }
+    // Model satış sorusunu query_sales yerine query_app_data'ya sorduysa da ekranda rakamlar açılsın:
+    // sorudan süzgeçler çıkarılır, satış sorgusu çalışır, yalnız görsel kullanılır (söylenen cevap değişmez).
+    async function visualForQuestion(question, latest) {
+        if (!questionHelpers) return null;
+        try {
+            const args = salesLib.visualArgsFromQuestion(question, questionHelpers);
+            if (!args) return null;
+            const r = await salesQuery.run(args, latest);
+            return salesVisual(r, 'auto', salesLib.viewsFromQuestion(question));
+        } catch (err) {
+            console.error('voice question visual error:', err && err.message);
+            return null;
+        }
     }
 
     // Okunacak metin: Türkçede sayılar/birimler/kısaltmalar yazıya, marka ve model adları sözlükteki okunuşa çevrilir.
@@ -277,6 +293,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 let model = 'assistant';
                 let usage = { input: 0, output: 0 };
                 let used = { app_data: false, web: false };
+                let visual = null;
 
                 if (!cfg.configured) {
                     // Temel mod: model/anahtar girilmemiş. Mevcut asistan motoru doğrudan cevaplar.
@@ -288,14 +305,23 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                     used.app_data = true;
                 } else {
                     const latest = await latestPeriod();
-                    const tools = [Object.assign({}, SALES_TOOL, { run: args => runSalesTool(args, latest) }), Object.assign({}, QUERY_TOOL, {
+                    const shown = { sales: null, other: null };
+                    const tools = [Object.assign({}, SALES_TOOL, {
+                        run: async args => {
+                            const r = await runSalesQuery(args, latest);
+                            if (r.visual) shown.sales = r.visual;
+                            return r.text;
+                        }
+                    }), Object.assign({}, QUERY_TOOL, {
                         run: async args => {
                             const q = String(args.question || '').replace(/\s+/g, ' ').trim().slice(0, 500);
                             if (!q) return 'Soru boş.';
-                            const r = await resolveAssistantQuestion(q, `voice:${uid}`);
+                            const [r, v] = await Promise.all([resolveAssistantQuestion(q, `voice:${uid}`), visualForQuestion(q, latest)]);
+                            if (v) shown.other = v;
                             return (r && r.answer) || 'Veri bulunamadı.';
                         }
                     })];
+                    visual = shown;
                     const result = await runChat(cfg, {
                         system: buildSystemPrompt(lang, latest, cfg.persona),
                         history: getHistory(uid),
@@ -321,7 +347,9 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                     const a = answers.get(answerId);
                     a.pending[0] = synthesize(cfg, parts[0], lang).catch(err => err);
                 }
-                res.json({ ok: true, answer, speech, speech_parts: parts, answer_id: answerId, lang, used, elapsed_ms: Date.now() - t0 });
+                // Görüşme ekranında tam ekran açılacak rakamlar (yoksa null).
+                const shownVisual = visual ? (visual.sales || visual.other || null) : null;
+                res.json({ ok: true, answer, speech, speech_parts: parts, answer_id: answerId, lang, used, visual: shownVisual, elapsed_ms: Date.now() - t0 });
             } catch (err) {
                 if (err instanceof providers.ProviderError) {
                     const detail = safeDetail(err.detail, cfg);
@@ -407,10 +435,14 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             let q = String(args.question || '').replace(/\s+/g, ' ').trim().slice(0, 500);
             if (!q) return res.json({ ok: true, result: 'Soru boş.' });
             if (isTr) q = fromLiveText(q, { compiled, aliases });
-            const r = await resolveAssistantQuestion(q, `voice:${uid}`);
+            const latestP = latestPeriod().catch(() => null);
+            const [r, visual] = await Promise.all([
+                resolveAssistantQuestion(q, `voice:${uid}`),
+                latestP.then(latest => (latest ? visualForQuestion(q, latest) : null))
+            ]);
             logUsage();
             const result = String((r && r.answer) || 'Veri bulunamadı.').slice(0, 6000);
-            res.json({ ok: true, result: speakable(result), elapsed_ms: Date.now() - t0 });
+            res.json({ ok: true, result: speakable(result), visual: visual || null, elapsed_ms: Date.now() - t0 });
         } catch (err) {
             logRouteError(req, err, 'POST /api/voice/live/tool');
             res.status(500).json({ ok: false, error: 'Veri sorgusu çalışmadı' });

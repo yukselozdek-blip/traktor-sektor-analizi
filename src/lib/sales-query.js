@@ -71,7 +71,8 @@ const SALES_TOOL = {
                 + 'market_share = brand shares (bar chart), top_models = best-selling models, province_map = Turkey province map, monthly_trend = month-by-month line, '
                 + 'yearly_trend = year-by-year line, hp_segments = horsepower groups, brand_comparison = the given brands side by side, region_split = regions, '
                 + 'drive_split = two-wheel against four-wheel drive, year_over_year = this period against the same period last year, table = the same figures as a table, '
-                + 'auto (default) = picks one from the breakdown, none = show nothing. Pick the one that matches the question; show only what was asked.' }
+                + 'auto (default) = picks one from the breakdown, none = show nothing. Pick the one that matches the question; show only what was asked.' },
+            views: { type: 'array', items: { type: 'string', enum: ['chart', 'table', 'map'] }, description: 'Optional: which views the person asked to see, in their order (for example ["table", "chart", "map"]). The screen opens on the first and the person can swipe to the others. For one province with a ranking, the map highlights that province.' }
         }
     }
 };
@@ -494,7 +495,8 @@ const VISUAL_TITLE = {
 };
 const capText = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
 
-function salesVisual(result, template) {
+const VIEW_KIND = { chart: null, table: 'table', map: 'map' }; // chart -> bar ya da line
+function salesVisual(result, template, wantedViews) {
     const name = TEMPLATES[template] ? template : 'auto';
     const d = result && result.data;
     if (name === 'none' || !d || result.empty || result.clarify || !(Number(d.total) > 0)) return null;
@@ -505,8 +507,9 @@ function salesVisual(result, template) {
         const label = d.group === 'month' ? monthLabel(String(r.label)) : String(r.label);
         return { label: capText(label, 60), value, share: !isTime && total ? Math.round(1000 * value / total) / 10 : null };
     }).filter(r => r.label && r.value > 0);
-    // Yalnız istenen kadar: sıralamada sorulan satır sayısı, haritada bütün iller, zamanda bütün dönemler.
-    const focus = isTime || d.group === 'province' ? all : all.slice(0, Math.max(1, Number(d.limit) || 5));
+    // Yalnız istenen kadar: sıralamada sorulan satır sayısı (il kırılımında en az 10), zamanda bütün dönemler.
+    const lim = Math.max(1, Number(d.limit) || 5);
+    const focus = isTime ? all : all.slice(0, d.group === 'province' ? Math.max(lim, 10) : lim);
     const subject = capText(d.subject, 140);
     const base = {
         template: name,
@@ -523,21 +526,33 @@ function salesVisual(result, template) {
     };
     const provinces = (d.provinces || []).map(p => capText(p, 40)).filter(Boolean);
     if (name === 'year_over_year') {
-        if (!base.prev) return Object.assign(base, { kind: 'stat', items: [] });
-        return Object.assign(base, { kind: 'bar', group: 'none', group_title: '', items: [
+        if (!base.prev) return Object.assign(base, { kind: 'stat', views: ['stat'], items: [] });
+        return Object.assign(base, { kind: 'bar', views: ['bar'], group: 'none', group_title: '', items: [
             { label: base.prev.label, value: base.prev.total, share: null },
             { label: base.period, value: total, share: null }
         ] });
     }
-    if (name === 'table') return focus.length ? Object.assign(base, { kind: 'table', items: focus.slice(0, 30) }) : Object.assign(base, { kind: 'stat', items: [] });
-    if (d.group === 'province' && all.length) return Object.assign(base, { kind: 'map', items: all, ranked: true });
-    if (isTime && all.length >= 2) return Object.assign(base, { kind: 'line', items: all });
-    if (focus.length >= 2 || (name !== 'auto' && focus.length)) return Object.assign(base, { kind: 'bar', items: focus });
-    if (provinces.length) {
-        return Object.assign(base, { kind: 'map', ranked: false, items: provinces.map(label => ({ label, value: provinces.length === 1 ? total : null, share: null })) });
+    // Haritada ne gösterilir: il kırılımında bütün iller (koyuluk satışa göre); il süzgecinde seçilen iller vurgulanır.
+    let map = null;
+    if (d.group === 'province' && all.length) map = { ranked: true, items: all };
+    else if (provinces.length) map = { ranked: false, items: provinces.map(label => ({ label, value: provinces.length === 1 ? total : null, share: null })) };
+    // Bu veride gösterilebilen görünümler (varsayılan sıra).
+    const chartKind = isTime ? 'line' : 'bar';
+    let avail = [];
+    if (focus.length >= 2 || (focus.length && name !== 'auto')) {
+        avail = d.group === 'province' ? ['map', chartKind, 'table'] : [chartKind, 'table'];
+        if (map && d.group !== 'province') avail.push('map');
+    } else if (map) {
+        avail = ['map'];
     }
-    // Tek bir toplam: şablon istenmediyse ekran açılmaz (rakam zaten söyleniyor).
-    return name === 'auto' ? null : Object.assign(base, { kind: 'stat', items: [] });
+    if (!avail.length) return Object.assign(base, { kind: 'stat', views: ['stat'], items: [] });
+    if (name === 'table') avail = ['table'].concat(avail.filter(v => v !== 'table'));
+    // İstenen görünümler öne alınır (istenmeyenler yine kaydırılarak açılabilir).
+    const asked = (Array.isArray(wantedViews) ? wantedViews : [])
+        .map(v => (Object.prototype.hasOwnProperty.call(VIEW_KIND, v) ? (VIEW_KIND[v] || chartKind) : null))
+        .filter(v => v && avail.includes(v));
+    const views = [...new Set(asked.concat(avail))];
+    return Object.assign(base, { kind: views[0], views, items: focus, ranked: d.group === 'province', map });
 }
 
 // ---------- çalıştırıcı ----------
@@ -676,13 +691,45 @@ function detectHpFilter(text) {
 
 // Serbest metin sorusundan araç argümanları kurar (yalnız beygir süzgeci olan satış sorularında).
 // helpers: { detectBrands(text) → ['NEW HOLLAND'], detectCity(text) → 'KONYA' | null }
+const NOT_SALES = /fiyat|ciro|gelir|teknik|özellik|ozellik|tork|yakıt|yakit|lastik|ağırlık|agirlik/;
 function argsFromQuestion(question, helpers = {}) {
     const q = String(question || '').toLocaleLowerCase('tr-TR');
     // Fiyat, ciro ve teknik özellik soruları satış sorgusu değildir: eski motorda kalır.
-    if (/fiyat|ciro|gelir|teknik|özellik|ozellik|tork|yakıt|yakit|lastik|ağırlık|agirlik/.test(q)) return null;
+    if (NOT_SALES.test(q)) return null;
     const hp = detectHpFilter(question);
     if (!hp) return null;
-    const args = { hp_min: hp.hp_min, hp_max: hp.hp_max };
+    return filtersFromQuestion(question, helpers, { hp_min: hp.hp_min, hp_max: hp.hp_max });
+}
+
+// Görsel için: model satış sorusunu genel veri aracına sorduğunda da ekranda rakamlar açılsın.
+// Beygir süzgeci şart değil; satışla ilgisi görünmeyen sorular (fiyat, teknik, sohbet) için null.
+const SALES_WORDS = /sat[ıi]ş|satt|satıl|satil|sattı|pazar|pay[ıi]|adet|tescil|en çok|en cok|lider|sıralam|siralam|kaç traktör|kac traktor|gidişat|gidisat|trend|harita|grafik|tablo/;
+function visualArgsFromQuestion(question, helpers = {}) {
+    const q = String(question || '').toLocaleLowerCase('tr-TR');
+    if (!q.trim() || NOT_SALES.test(q) || !SALES_WORDS.test(q)) return null;
+    const hp = detectHpFilter(question);
+    const args = filtersFromQuestion(question, helpers, hp ? { hp_min: hp.hp_min, hp_max: hp.hp_max } : {});
+    if (!args.group_by) {
+        if (/\bmarka/.test(q)) args.group_by = 'brand';
+        else if (/bölge|bolge/.test(q) && !args.region) args.group_by = 'region';
+        else if (/beygir grup|beygir aralı|segment/.test(q)) args.group_by = 'hp_band';
+        else if (/çekiş|cekis/.test(q) && !args.drive_type) args.group_by = 'drive_type';
+        else if (/harita/.test(q) && !args.provinces) args.group_by = 'province';
+    }
+    return args;
+}
+
+// Soruda istenen görünümler, söylendiği sırayla: "tablo ve grafik, haritada da göster" -> table, chart, map.
+function viewsFromQuestion(question) {
+    const q = String(question || '').toLocaleLowerCase('tr-TR');
+    const hits = [['table', /tablo/], ['chart', /grafik|çubuk|cubuk|çizgi|cizgi/], ['map', /harita/]]
+        .map(([v, re]) => ({ v, at: q.search(re) })).filter(x => x.at >= 0).sort((a, b) => a.at - b.at);
+    return hits.map(x => x.v);
+}
+
+function filtersFromQuestion(question, helpers, base) {
+    const q = String(question || '').toLocaleLowerCase('tr-TR');
+    const args = Object.assign({}, base);
     const years = (q.match(/\b(19\d{2}|20\d{2})\b/g) || []).map(Number);
     if (years.length) { args.year = years[0]; if (years.length > 1 && years[1] !== years[0]) args.year_to = years[1]; }
     const mi = MONTHS_TR.findIndex(m => q.includes(m.toLocaleLowerCase('tr-TR')));
@@ -719,5 +766,5 @@ function addToLiveSetup(setup, tool = SALES_TOOL) {
 module.exports = {
     SALES_TOOL, REGIONS, MONTHS_TR, HP_PLAUSIBLE_MAX, TEMPLATES, TEMPLATE_NAMES, applyTemplate, salesVisual, sqlLimit,
     createSalesQuery, normalizeSalesArgs, normalizeHp, resolvePeriod, parseTurkishNumber, toNumber, oneDigitDeletions,
-    buildSummarySql, buildGroupSql, formatAnswer, foldKey, detectHpFilter, digitizeNumberWords, argsFromQuestion, addToLiveSetup
+    buildSummarySql, buildGroupSql, formatAnswer, foldKey, detectHpFilter, digitizeNumberWords, argsFromQuestion, visualArgsFromQuestion, viewsFromQuestion, addToLiveSetup
 };

@@ -203,7 +203,8 @@ describe('Satış sorgusu: sesli asistana bağlanma', () => {
         const names = r.body.setup.tools[0].functionDeclarations.map(d => d.name);
         assert.deepEqual(names, ['query_sales', 'hide_visual', 'query_app_data']);
         const hide = r.body.setup.tools[0].functionDeclarations[1];
-        assert.equal(hide.parameters, undefined, 'parametresiz araç boş şema göndermez');
+        assert.deepEqual(Object.keys(hide.parameters.properties), ['reason'], 'boş şema gönderilmez');
+        assert.equal(hide.parameters.required, undefined);
         assert.match(r.body.setup.systemInstruction.parts[0].text, /hide_visual/);
         assert.match(r.body.setup.systemInstruction.parts[0].text, /query_sales/);
         assert.match(r.body.setup.systemInstruction.parts[0].text, /VERİ YOK/);
