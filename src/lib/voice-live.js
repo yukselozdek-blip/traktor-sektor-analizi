@@ -69,7 +69,8 @@ const MAX_GUIDE_ENTRIES = 200;
 function pronunciationGuide(lexicon) {
     const lines = [
         'Pronunciation (very important): you are a native Turkish speaker. Always speak with a native Turkish accent and Turkish phonetics, never with an English accent, not even for foreign brand names, model names, abbreviations or single letters.',
-        'Brand names and model codes in these instructions and in tool results are already written the way they sound in Turkish, for example "Mesi Fırgısın", "Nyu Holland", "te de 5 110" or "5050 e". Say them exactly as written: Turkish letter names and Turkish numbers ("te de beş yüz on", "beş bin elli e"). When you pass a brand or a model to a tool, write it the same way.',
+        'Brand names: read every brand exactly as it is written, letter by letter with Turkish sounds, the way people in Turkey say it, and never imitate the English pronunciation. For example, say "Masey Ferguson" just as it is written.',
+        'Model codes in these instructions and in tool results are already written the way they sound in Turkish, for example "te de 5 110" or "5050 e". Say them exactly as written: Turkish letter names and Turkish numbers ("te de beş yüz on", "beş bin elli e"). When you pass a brand or a model to a tool, write it the same way you saw it.',
         `If the person says a model code aloud, read its letters with these Turkish letter names: ${TR_LETTERS}.`
     ];
     const names = Array.from(new Set((Array.isArray(lexicon) ? lexicon : [])
