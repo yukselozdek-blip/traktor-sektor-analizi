@@ -2,6 +2,12 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 12 Aralık 2026 — Sesli görüşmede tam ekran tablo, grafik ve il haritası
+- Asistan satış verisine baktığında, istenen bilgi görüşmenin üstünde tam ekran açılır: sıralama çubuk grafik, aylar/yıllar çizgi grafik, iller Türkiye il haritası (koyuluk satışa göre, ilk 5 il listesiyle), istenince tablo, tek rakam büyük sayı. Başlıkta konu, dönem, toplam, pazar payı ve geçen yıla göre değişim. Görüşme altta sürer; üst çubukta küçük küre ve "Dinliyorum / Konuşuyorum" yazısı görünür.
+- Rapor şablonları (uygulamanın rapor sayfalarına göre): pazar payı, en çok satan modeller, il haritası, aylık gidişat (son 12 ay), yıllık gidişat, beygir grupları, marka karşılaştırma, bölgeler, çekiş, geçen yılla karşılaştırma, tablo. Model soruya uyan şablonu seçer; şablon kırılımı ve varsayılan satır sayısını belirler, ekranda yalnız sorulan kadar satır çıkar.
+- Kapatma: "Kapat" düğmesi, üst çubuktan aşağı kaydırma ya da Esc; asistan da istenince ya da konu değişince kapatır (`hide_visual` aracı, tarayıcıda çalışır, bekleme sözü çalmaz). Görüşme bitince ekran kapanır.
+- Görsel tarifi `/api/voice/live/tool` cevabında `visual` olarak gelir; model görmez, söylenen metin değişmez. Grafikler uygulamadaki Chart.js ile, harita `tr-cities.json` ile çizilir; yeni bağımlılık yok.
+
 ### 12 Aralık 2026 — Diğer marka adları da yazıldığı gibi okunur
 - İngilizce söylenişi ya da İngilizce harf adlarını taklit eden başlangıç okunuşları yazıldığı gibi Türkçe oldu (migration 019): NEW HOLLAND "Nyu Holland" → "Nev Holland", JOHN DEERE "Con Dir" → "Jon Dere", CASE IH "Keys Ay Eyç" → "Kase ı he", McCORMICK "Mek Kormik" → "Mak Kormik", LS TRAKTÖR "El Es Traktör" → "Le Se Traktör", IH "Ay Eyç" → "ı he". Yalnızca panelden değiştirilmemiş başlangıç kayıtları güncellenir.
 - Almanca ve İtalyanca adların yerleşik okunuşları (Doyç Far, Fent, Ştayr, Lamborgini …) ve Türkçe harf adları (MF = Me Fe) aynı kaldı. Hepsi yönetim panelindeki Yapay Zekâ Araçları sayfasından düzenlenebilir.

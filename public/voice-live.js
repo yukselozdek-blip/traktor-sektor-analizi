@@ -153,7 +153,7 @@
 
     // ---- görüşme ----
     // opts.requestSession(modelIndex, resumeHandle) -> sunucu yanıtı {token, ws_url, setup, has_fallback, greeting, silence_note}
-    // opts.runTool(name, args) -> metin sonuç
+    // opts.runTool(name, args) -> metin sonuç; opts.isQuickTool(name) -> true ise bekleme sözü çalınmaz
     // opts.onState(state): connecting | listening | hearing | thinking | tool | speaking | reconnecting | ended
     // opts.onCaption(text, who): 'user' | 'bot'
     // opts.onEnd(reason, err): görüşme kendiliğinden bittiyse (bağlanamadı, koptu, mikrofon izni yok)
@@ -370,13 +370,15 @@
 
         async function runTools(calls) {
             if (!calls || !calls.length) return;
+            // Tarayıcıda anında biten araçlar (örneğin görseli kapatmak) için bekleme sözü çalınmaz.
+            const quick = typeof o.isQuickTool === 'function' && calls.every(c => o.isQuickTool(c.name));
             setState('tool');
             // Model veriyi beklerken sessiz kalmasın: henüz bir şey söylemediyse hemen kısa bir söz çalınır,
             // sorgu uzarsa bir tane daha.
-            if (!s.turnAudio && !s.fillerPlayed) playFiller('start');
+            if (!quick && !s.turnAudio && !s.fillerPlayed) playFiller('start');
             s.toolPending++;
             clearTimeout(s.waitTimer);
-            s.waitTimer = setTimeout(() => { if (s.toolPending) playFiller('wait'); }, FILLER_WAIT_MS);
+            if (!quick) s.waitTimer = setTimeout(() => { if (s.toolPending) playFiller('wait'); }, FILLER_WAIT_MS);
             const t0 = Date.now();
             // Birden çok çağrı aynı anda çalıştırılır (sırayla değil).
             const results = await Promise.all(calls.map(c => Promise.resolve()

@@ -15,10 +15,30 @@ const MONTHS_TR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temm
 const REGIONS = ['Marmara', 'Ege', 'Akdeniz', 'İç Anadolu', 'Karadeniz', 'Doğu Anadolu', 'Güneydoğu Anadolu'];
 const GROUPS = ['none', 'brand', 'model', 'province', 'region', 'hp_band', 'drive_type', 'category', 'month', 'year'];
 const PERIODS = ['ytd', 'year', 'latest_month', 'last_12_months', 'all'];
+// Ekran şablonları: uygulamanın rapor sayfalarına karşılık gelir (Marka & Distribütör, Satış Analizi, Türkiye Haritası,
+// Tarihsel Gelişim, HP Segment Merkezi, Marka Karşılaştırma, Bölgesel Mekanizasyon). Şablon sorgunun kırılımını belirler,
+// ekranda yalnız istenen bilgi gösterilir. group: zorunlu kırılım; limit/period: verilmediyse varsayılan.
+const TEMPLATES = {
+    auto: {},
+    market_share: { group: 'brand', limit: 10, title: 'Pazar payı' },
+    top_models: { group: 'model', limit: 10, title: 'En çok satan modeller' },
+    province_map: { group: 'province', title: 'İllere göre satış' },
+    monthly_trend: { group: 'month', period: 'last_12_months', title: 'Aylık gidişat' },
+    yearly_trend: { group: 'year', period: 'all', title: 'Yıllık gidişat' },
+    hp_segments: { group: 'hp_band', limit: 20, title: 'Beygir gruplarına göre' },
+    brand_comparison: { group: 'brand', title: 'Marka karşılaştırma' },
+    region_split: { group: 'region', limit: 10, title: 'Bölgelere göre' },
+    drive_split: { group: 'drive_type', limit: 5, title: 'Çekişe göre' },
+    year_over_year: { group: 'none', title: 'Geçen yılla karşılaştırma' },
+    table: {},
+    none: {}
+};
+const TEMPLATE_NAMES = Object.keys(TEMPLATES);
 const HP_PLAUSIBLE_MAX = 400; // Türkiye pazarında bundan güçlü traktör yok denecek kadar az; üstü yazım hatası sayılır.
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 20;
 const TIME_LIMIT = 36;
+const PROVINCE_ROWS = 81;   // il haritası için bütün iller (sesli cevap yine limit kadar sayar)
 
 const SALES_TOOL = {
     name: 'query_sales',
@@ -46,7 +66,12 @@ const SALES_TOOL = {
             category: { type: 'string', enum: ['tarla', 'bahce'], description: 'tarla = field tractor, bahce = orchard/vineyard tractor' },
             cabin: { type: 'string', enum: ['kabinli', 'rollbar'], description: 'With cabin or with roll bar' },
             group_by: { type: 'string', enum: GROUPS, description: 'Ranking or breakdown dimension. Default: brand (model when one brand is given). none = only the total.' },
-            limit: { type: 'integer', description: 'How many ranking rows, 1-20 (default 5)' }
+            limit: { type: 'integer', description: 'How many ranking rows, 1-20 (default 5)' },
+            template: { type: 'string', enum: TEMPLATE_NAMES, description: 'Report template shown full screen while you keep talking; it also sets the breakdown. '
+                + 'market_share = brand shares (bar chart), top_models = best-selling models, province_map = Turkey province map, monthly_trend = month-by-month line, '
+                + 'yearly_trend = year-by-year line, hp_segments = horsepower groups, brand_comparison = the given brands side by side, region_split = regions, '
+                + 'drive_split = two-wheel against four-wheel drive, year_over_year = this period against the same period last year, table = the same figures as a table, '
+                + 'auto (default) = picks one from the breakdown, none = show nothing. Pick the one that matches the question; show only what was asked.' }
         }
     }
 };
@@ -232,8 +257,23 @@ function cleanList(v, max = 6) {
 }
 
 // Aracın gelen argümanlarını doğrular. Döner: { filters, notes } ya da { clarify }.
+// Şablon kırılımı belirler; dönem ve satır sayısı verilmediyse şablonun varsayılanı kullanılır.
+function applyTemplate(rawArgs) {
+    const args = Object.assign({}, rawArgs && typeof rawArgs === 'object' ? rawArgs : {});
+    const t = TEMPLATES[args.template];
+    if (!t || !t.group) return args;
+    args.group_by = t.group;
+    if (t.group === 'brand' && args.template === 'brand_comparison') {
+        const n = cleanList(args.brands || args.brand).length;
+        if (n && args.limit == null) args.limit = n;
+    }
+    if (t.limit && args.limit == null) args.limit = t.limit;
+    if (t.period && args.period == null && args.year == null && args.month == null) args.period = t.period;
+    return args;
+}
+
 function normalizeSalesArgs(rawArgs, latest) {
-    const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
+    const args = applyTemplate(rawArgs);
     const hp = normalizeHp(args.hp_min, args.hp_max);
     if (hp.error) return { clarify: hp.error };
     const per = resolvePeriod(args, latest);
@@ -361,6 +401,11 @@ FROM base`,
     };
 }
 
+// Sesli cevap ilk f.limit satırı sayar; il haritası için bütün iller alınır.
+function sqlLimit(f) {
+    return f.group === 'province' ? PROVINCE_ROWS : f.limit;
+}
+
 function buildGroupSql(f) {
     const P = makeParams();
     const cte = baseCte(f, P);
@@ -375,7 +420,7 @@ WHERE ${where}
 GROUP BY 1
 HAVING SUM(qty) > 0
 ORDER BY ${order}
-LIMIT ${P.p(f.limit)}`,
+LIMIT ${P.p(sqlLimit(f))}`,
         values: P.values
     };
 }
@@ -425,18 +470,74 @@ function formatAnswer({ f, notes, summary, prev, rows, latest, missing }) {
         }
         if (rows && rows.length && f.group !== 'none') {
             const isTime = f.group === 'month' || f.group === 'year';
-            const items = rows.map((r, i) => {
+            const items = (isTime ? rows : rows.slice(0, f.limit)).map((r, i) => {
                 const u = Number(r.units) || 0;
                 const label = f.group === 'month' ? monthLabel(r.label) : r.label;
                 return isTime ? `${label}: ${fmtInt(u)}` : `${i + 1}) ${label} ${fmtInt(u)} adet (%${fmtPct(100 * u / total)})`;
             });
-            lines.push(`${GROUP_TITLE[f.group]}${isTime ? '' : ` ilk ${rows.length}`}: ${items.join(isTime ? ', ' : '; ')}.`);
+            lines.push(`${GROUP_TITLE[f.group]}${isTime ? '' : ` ilk ${items.length}`}: ${items.join(isTime ? ', ' : '; ')}.`);
         }
         if (unknown) lines.push(`Not: Beygir bilgisi eşleşmeyen ${fmtInt(unknown)} adet satış bu hesaba girmedi.`);
     }
     for (const n of notes) lines.push(`Not: ${n}`);
     lines.push('Kaynak: TÜİK tescil verisi.');
     return lines.join('\n');
+}
+
+// ---------- ekrandaki görsel ----------
+// Sorgu sonucundan konuşmanın yanında gösterilecek küçük görselin tarifi (çizim tarayıcıda yapılır).
+// Sıralama -> çubuk grafik, aylar/yıllar -> çizgi grafik, iller -> Türkiye il haritası, istenirse tablo.
+// Tek bir toplam (sıralama yok, il yok) kendiliğinden gösterilmez; kişi isterse küçük bir özet kartı olur.
+const VISUAL_TITLE = {
+    brand: 'Markalar', model: 'Modeller', province: 'İller', region: 'Bölgeler', hp_band: 'Beygir grupları',
+    drive_type: 'Çekiş', category: 'Kategori', month: 'Aylar', year: 'Yıllar'
+};
+const capText = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+
+function salesVisual(result, template) {
+    const name = TEMPLATES[template] ? template : 'auto';
+    const d = result && result.data;
+    if (name === 'none' || !d || result.empty || result.clarify || !(Number(d.total) > 0)) return null;
+    const total = Number(d.total) || 0;
+    const isTime = d.group === 'month' || d.group === 'year';
+    const all = (Array.isArray(d.rows) ? d.rows : []).map(r => {
+        const value = Number(r.units) || 0;
+        const label = d.group === 'month' ? monthLabel(String(r.label)) : String(r.label);
+        return { label: capText(label, 60), value, share: !isTime && total ? Math.round(1000 * value / total) / 10 : null };
+    }).filter(r => r.label && r.value > 0);
+    // Yalnız istenen kadar: sıralamada sorulan satır sayısı, haritada bütün iller, zamanda bütün dönemler.
+    const focus = isTime || d.group === 'province' ? all : all.slice(0, Math.max(1, Number(d.limit) || 5));
+    const subject = capText(d.subject, 140);
+    const base = {
+        template: name,
+        title: capText(TEMPLATES[name].title || subject, 80),
+        subject: TEMPLATES[name].title ? subject : '',
+        period: capText(d.period, 60),
+        total,
+        share: d.share_of_market && d.market_total > total ? Math.round(1000 * total / d.market_total) / 10 : null,
+        prev: d.prev && d.prev.total > 0 ? { total: Number(d.prev.total), label: capText(d.prev.label, 60) } : null,
+        group: d.group,
+        group_title: VISUAL_TITLE[d.group] || '',
+        unit: 'adet',
+        source: 'TÜİK tescil verisi'
+    };
+    const provinces = (d.provinces || []).map(p => capText(p, 40)).filter(Boolean);
+    if (name === 'year_over_year') {
+        if (!base.prev) return Object.assign(base, { kind: 'stat', items: [] });
+        return Object.assign(base, { kind: 'bar', group: 'none', group_title: '', items: [
+            { label: base.prev.label, value: base.prev.total, share: null },
+            { label: base.period, value: total, share: null }
+        ] });
+    }
+    if (name === 'table') return focus.length ? Object.assign(base, { kind: 'table', items: focus.slice(0, 30) }) : Object.assign(base, { kind: 'stat', items: [] });
+    if (d.group === 'province' && all.length) return Object.assign(base, { kind: 'map', items: all, ranked: true });
+    if (isTime && all.length >= 2) return Object.assign(base, { kind: 'line', items: all });
+    if (focus.length >= 2 || (name !== 'auto' && focus.length)) return Object.assign(base, { kind: 'bar', items: focus });
+    if (provinces.length) {
+        return Object.assign(base, { kind: 'map', ranked: false, items: provinces.map(label => ({ label, value: provinces.length === 1 ? total : null, share: null })) });
+    }
+    // Tek bir toplam: şablon istenmediyse ekran açılmaz (rakam zaten söyleniyor).
+    return name === 'auto' ? null : Object.assign(base, { kind: 'stat', items: [] });
 }
 
 // ---------- çalıştırıcı ----------
@@ -502,7 +603,11 @@ function createSalesQuery(pool, options) {
         const text = formatAnswer({ f, notes: n.notes, summary, prev, rows, latest, missing });
         return {
             ok: true, empty: total === 0, text,
-            data: { total, market_total: Number(summary.market_total) || 0, unknown_hp: Number(summary.unknown_hp) || 0, period: f.periodLabel, rows }
+            data: {
+                total, market_total: Number(summary.market_total) || 0, unknown_hp: Number(summary.unknown_hp) || 0, period: f.periodLabel, rows,
+                group: f.group, limit: f.limit, subject: describeSubject(f), provinces: f.provinces.map(p => p.raw), share_of_market: hasAttrFilter(f),
+                prev: prev ? { total: prev.total, label: prev.label } : null
+            }
         };
     }
 
@@ -612,7 +717,7 @@ function addToLiveSetup(setup, tool = SALES_TOOL) {
 }
 
 module.exports = {
-    SALES_TOOL, REGIONS, MONTHS_TR, HP_PLAUSIBLE_MAX,
+    SALES_TOOL, REGIONS, MONTHS_TR, HP_PLAUSIBLE_MAX, TEMPLATES, TEMPLATE_NAMES, applyTemplate, salesVisual, sqlLimit,
     createSalesQuery, normalizeSalesArgs, normalizeHp, resolvePeriod, parseTurkishNumber, toNumber, oneDigitDeletions,
     buildSummarySql, buildGroupSql, formatAnswer, foldKey, detectHpFilter, digitizeNumberWords, argsFromQuestion, addToLiveSetup
 };
