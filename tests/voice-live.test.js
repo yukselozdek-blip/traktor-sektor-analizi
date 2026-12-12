@@ -35,7 +35,7 @@ describe('Canlı görüşme ayarı', () => {
         assert.equal(s.tools[0].functionDeclarations[0].name, 'query_app_data');
         assert.ok(s.tools.some(t => t.googleSearch));
         assert.equal(s.realtimeInputConfig.activityHandling, 'START_OF_ACTIVITY_INTERRUPTS');
-        assert.ok(s.realtimeInputConfig.automaticActivityDetection.silenceDurationMs >= 500);
+        assert.equal(s.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 500);
         assert.deepEqual(s.inputAudioTranscription, {});
         assert.deepEqual(s.sessionResumption, {});
         assert.match(s.systemInstruction.parts[0].text, /guide them/);
@@ -77,16 +77,61 @@ describe('Canlı görüşmede Türkçe okunuş', () => {
     const { speechHints, compileLexicon } = require('../src/lib/tr-speech');
     const LEX = [{ term: 'NEW HOLLAND', say: 'Nyu Holland' }, { term: 'JOHN DEERE', say: 'Con Dir' }, { term: 'MF', say: 'Me Fe' }];
 
-    it('okunuş sözlüğü sistem talimatına girer; Türkçe dışı dillerde eklenmez', () => {
-        const tr = live.buildLiveSetup({ model: 'm', lang: 'tr', queryTool: QUERY_TOOL, lexicon: LEX }).systemInstruction.parts[0].text;
-        assert.match(tr, /NEW HOLLAND = "Nyu Holland"/);
-        assert.match(tr, /JOHN DEERE = "Con Dir"/);
-        assert.match(tr, /TD5 = "te de beş"/);
-        const en = live.buildLiveSetup({ model: 'm', lang: 'en', queryTool: QUERY_TOOL, lexicon: LEX }).systemInstruction.parts[0].text;
-        assert.doesNotMatch(en, /Nyu Holland/);
+    it('model İngilizce yazımı hiç görmez: talimat ve araç açıklamalarında adlar Türkçe yazılır', () => {
+        const compiled = compileLexicon(LEX.concat([{ term: 'MASSEY FERGUSON', say: 'Mesi Fırgısın' }, { term: 'HP', say: 'beygir gücü' }]));
+        const aliases = new Map();
+        const persona = 'Massey Ferguson ve New Holland bayilerine TD5.110 hakkında yardımcı ol.';
+        const tool = { name: 'query_sales', description: 'Brands like New Holland. HP range.', parameters: { type: 'object', properties: {
+            brands: { type: 'array', items: { type: 'string' }, description: 'e.g. ["New Holland", "Massey Ferguson"]' },
+            model: { type: 'string', description: 'e.g. "TD5.110"' },
+            drive_type: { type: 'string', enum: ['2WD', '4WD'] }, hp_min: { type: 'number' } } } };
+        const s = live.buildLiveSetup({ model: 'm', lang: 'tr', queryTool: tool, persona, compiled, aliases });
+        const sys = s.systemInstruction.parts[0].text;
+        assert.doesNotMatch(sys, /Massey|MASSEY|New Holland|NEW HOLLAND|TD5/);
+        assert.match(sys, /Mesi Fırgısın ve Nyu Holland bayilerine te de 5 110/);
+        assert.match(sys, /query_sales/, 'araç adları değişmez');
+        assert.match(sys, /hp_min/, 'parametre adları değişmez');
+        assert.match(sys, /Brand names, written the way you say them: .*Nyu Holland.*Con Dir/);
+        const decl = s.tools[0].functionDeclarations[0];
+        assert.equal(decl.name, 'query_sales');
+        assert.deepEqual(decl.parameters.properties.drive_type.enum, ['2WD', '4WD']);
+        assert.ok(decl.parameters.properties.hp_min);
+        assert.doesNotMatch(JSON.stringify(decl), /Massey|New Holland|TD5/);
+        assert.match(decl.parameters.properties.brands.description, /Mesi Fırgısın/);
+        assert.equal(aliases.get('tede5110'), 'TD5.110', 'kodun asıl yazımı geri çevirmek için saklanır');
+        // Türkçe dışında metne dokunulmaz
+        const en = live.buildLiveSetup({ model: 'm', lang: 'en', queryTool: tool, persona, compiled }).systemInstruction.parts[0].text;
+        assert.match(en, /Massey Ferguson/);
+        assert.doesNotMatch(en, /Mesi/);
         // Sözlük boş ya da bozuksa yalnız genel kural kalır
         assert.match(live.pronunciationGuide(null), /Turkish letter names/);
-        assert.equal(live.pronunciationGuide(Array(500).fill({ term: 'X1', say: 'iks bir' })).split('X1 =').length - 1, 200);
+        assert.doesNotMatch(live.pronunciationGuide(null), /Brand names, written/);
+        assert.equal(live.pronunciationGuide(Array(500).fill(0).map((_, i) => ({ term: `Marka${'x'.repeat(i % 50)}a`, say: `Marka ${i}` }))).split(', Marka').length, 200);
+    });
+
+    it('Türkçe yazım geri çevrilir: marka, model kodu ve serbest soru', () => {
+        const T = require('../src/lib/tr-speech');
+        const compiled = compileLexicon(LEX.concat([{ term: 'MASSEY FERGUSON', say: 'Mesi Fırgısın' }, { term: 'FIAT', say: 'Fiyat' }]));
+        const aliases = new Map();
+        const out = T.toLiveText('MASSEY FERGUSON 30 adet; New Holland TD5.110 ve T6.180; 5050E; 4 adet; TÜİK 2025; hp_min', { compiled, aliases });
+        assert.equal(out, 'Mesi Fırgısın 30 adet; Nyu Holland te de 5 110 ve te 6 180; 5050 e; 4 adet; TÜİK 2025; hp_min');
+        assert.equal(T.fromLiveName('mesi fırgısın', compiled), 'MASSEY FERGUSON');
+        assert.equal(T.fromLiveName('Konya', compiled), 'Konya');
+        assert.equal(T.fromLiveModel('te de 5 110', aliases), 'TD5.110');
+        assert.equal(T.fromLiveModel('te 6 180', null), 'T6 180');
+        assert.equal(T.fromLiveModel('ve 5', null), 've 5', 'gündelik sözcük kod sayılmaz');
+        assert.equal(T.fromLiveModel('5050', null), '5050');
+        assert.equal(T.fromLiveText('Nyu Holland te de 5 110 fiyatı ne kadar? Mesi Fırgısın', { compiled, aliases }),
+            'NEW HOLLAND TD5.110 fiyatı ne kadar? MASSEY FERGUSON');
+        assert.equal(T.toLiveText('MASSEY FERGUSON', { lang: 'en', compiled }), 'MASSEY FERGUSON');
+    });
+
+    it('bekleme sözleri: kısa, Türkçe, iki türde', () => {
+        const items = live.fillerTexts('tr');
+        assert.ok(items.filter(i => i.kind === 'start').length >= 2);
+        assert.ok(items.some(i => i.kind === 'wait'));
+        assert.ok(items.every(i => i.text.length < 40));
+        assert.ok(live.fillerTexts('xx').length, 'bilinmeyen dilde Türkçe');
     });
 
     it('veri sonucundaki marka ve model kodlarının okunuşu çıkarılır, metnin kendisi değişmez', () => {
@@ -118,15 +163,21 @@ describe('Canlı görüşme rotaları (sahte jeton, DB gerektirmez)', () => {
     const tokens = [];
     const usage = [];
     const asked = [];
+    const salesCalls = [];
+    const ttsCalls = [];
+    let ttsFail = false;
+    let latestCalls = 0;
     let tokenImpl = async (key, model) => { tokens.push({ key, model }); return { token: 'auth_tokens/t1', expiresAt: 'x' }; };
     registerVoiceAssistant(fakeApp, {
         pool: { query: async () => ({ rows: [] }) },
         authMiddleware: noop, requireFeature: () => noop, requireAiQuota: () => noop,
         recordAiUsage: async (uid, feature, model) => { usage.push({ uid, feature, model }); },
         resolveAssistantQuestion: async (q, sid) => { asked.push({ q, sid }); return { ok: true, answer: q.includes('marka') ? 'NEW HOLLAND TD5.110 öne çıktı.' : 'Geçen ay 1.234 adet.' }; },
-        getLatestSalesPeriod: async () => null, legacyEngineKeySet: false,
+        getLatestSalesPeriod: async () => { latestCalls++; return { maxYear: 2026, maxMonth: 11 }; }, legacyEngineKeySet: false,
+        salesQuery: { run: async (args, latest) => { salesCalls.push({ args, latest }); return { text: 'MASSEY FERGUSON TD5.110 30 adet.' }; } },
+        speakGemini: async (o, text) => { ttsCalls.push({ voice: o.voice, text }); if (ttsFail) throw new Error('tts yok'); return { audio: Buffer.from('RIFF' + text), mime: 'audio/wav' }; },
         aiSettingsStore: { getRuntime: async () => runtime, getAdminView: async () => ({}), validatePatch: () => ({ patch: {} }), save: async () => [] },
-        pronunciationStore: { compiled: async () => require('../src/lib/tr-speech').compileLexicon([{ term: 'NEW HOLLAND', say: 'Nyu Holland' }]) },
+        pronunciationStore: { compiled: async () => require('../src/lib/tr-speech').compileLexicon([{ term: 'NEW HOLLAND', say: 'Nyu Holland' }, { term: 'MASSEY FERGUSON', say: 'Mesi Fırgısın' }]) },
         createLiveToken: (key, model) => tokenImpl(key, model),
         env: {}
     });
@@ -134,7 +185,7 @@ describe('Canlı görüşme rotaları (sahte jeton, DB gerektirmez)', () => {
         const res = { statusCode: 200, body: undefined,
             status(c) { this.statusCode = c; return this; }, set() { return this; },
             json(b) { this.body = b; return this; }, send(b) { this.body = b; return this; } };
-        await routes[key]({ ip: '127.0.0.1', body: {}, ...req }, res);
+        await routes[key]({ ip: '127.0.0.1', body: {}, query: {}, ...req }, res);
         return res;
     };
     const KEY = 'test-only-gemini-key-ROUTE';
@@ -202,16 +253,61 @@ describe('Canlı görüşme rotaları (sahte jeton, DB gerektirmez)', () => {
         assert.equal(r.statusCode, 200);
         assert.equal(r.body.result, 'Geçen ay 1.234 adet.');
         assert.deepEqual(asked[asked.length - 1], { q: 'Geçen ay kaç traktör satıldı?', sid: 'voice:9' });
-        // Marka ve model adı geçen sonuca okunuş satırı eklenir; adların kendisi kalır
+        // Sonuçtaki marka ve model adları Türkçe yazımla gider (model İngilizce yazımı görmez)
         const named = await call('POST /api/voice/live/tool', { user: { id: 9 }, body: { name: 'query_app_data', args: { question: 'En çok satan marka' }, lang: 'tr' } });
-        assert.match(named.body.result, /^NEW HOLLAND TD5\.110 öne çıktı\./);
-        assert.match(named.body.result, /Sesli okunuş: NEW HOLLAND = "Nyu Holland"; TD5\.110 = "te de beş yüz on"/);
+        assert.equal(named.body.result, 'Nyu Holland te de 5 110 öne çıktı.');
+        // Model bu yazımla geri sorarsa asıl adlarla sorulur
+        await call('POST /api/voice/live/tool', { user: { id: 9 }, body: { name: 'query_app_data', args: { question: 'Nyu Holland te de 5 110 kaç adet' }, lang: 'tr' } });
+        assert.equal(asked[asked.length - 1].q, 'NEW HOLLAND TD5.110 kaç adet');
         const enRes = await call('POST /api/voice/live/tool', { user: { id: 9 }, body: { name: 'query_app_data', args: { question: 'En çok satan marka' }, lang: 'en' } });
-        assert.doesNotMatch(enRes.body.result, /Sesli okunuş/);
+        assert.equal(enRes.body.result, 'NEW HOLLAND TD5.110 öne çıktı.');
         const sess = await call('POST /api/voice/live/session', { user: { id: 9 }, body: { lang: 'tr' } });
-        assert.match(sess.body.setup.systemInstruction.parts[0].text, /NEW HOLLAND = "Nyu Holland"/);
+        const sys = sess.body.setup.systemInstruction.parts[0].text;
+        assert.match(sys, /Nyu Holland/);
+        const sales = sess.body.setup.tools[0].functionDeclarations.find(d => d.name === 'query_sales');
+        assert.ok(sales, 'satış aracı ayarda');
+        assert.doesNotMatch(JSON.stringify(sess.body.setup), /Massey|MASSEY|New Holland|NEW HOLLAND/);
         const bad = await call('POST /api/voice/live/tool', { user: { id: 9 }, body: { name: 'rm_rf', args: {} } });
         assert.equal(bad.statusCode, 400);
+    });
+
+    it('satış aracı: Türkçe yazımlı marka/model asıl ada çevrilir, sonuç Türkçe yazımla döner, dönem önbellekte', async () => {
+        runtime = base();
+        const before = latestCalls;
+        const r = await call('POST /api/voice/live/tool', { user: { id: 12 }, body: { name: 'query_sales', lang: 'tr',
+            args: { brands: ['Mesi Fırgısın', 'Nyu Holland'], model: 'te de 5 110', hp_min: 90, hp_max: 110 } } });
+        assert.equal(r.statusCode, 200);
+        assert.equal(r.body.result, 'Mesi Fırgısın te de 5 110 30 adet.');
+        assert.ok(Number.isFinite(r.body.elapsed_ms));
+        const last = salesCalls[salesCalls.length - 1];
+        assert.deepEqual(last.args.brands, ['MASSEY FERGUSON', 'NEW HOLLAND']);
+        assert.equal(last.args.model, 'TD5 110', 'harf adları koda çevrilir (veritabanı noktayı yok sayar)');
+        assert.equal(last.args.hp_min, 90);
+        // Bu kullanıcıya bir kez "TD5.110" gönderildi: artık aynen geri çevrilir
+        await call('POST /api/voice/live/tool', { user: { id: 12 }, body: { name: 'query_sales', lang: 'tr', args: { model: 'te de 5 110' } } });
+        assert.equal(salesCalls[salesCalls.length - 1].args.model, 'TD5.110');
+        assert.deepEqual(last.latest, { year: 2026, month: 11 }, 'sunucunun iki dönem biçimi de okunur');
+        await call('POST /api/voice/live/tool', { user: { id: 12 }, body: { name: 'query_sales', lang: 'tr', args: {} } });
+        assert.ok(latestCalls - before <= 1, 'en son dönem her soruda yeniden sorgulanmaz');
+    });
+
+    it('bekleme sözleri modelle aynı sesle bir kez üretilir; hata olursa boş liste döner', async () => {
+        runtime = base();
+        const n = ttsCalls.length;
+        const r = await call('GET /api/voice/live/fillers', { user: { id: 3 }, query: { lang: 'tr' } });
+        assert.equal(r.statusCode, 200);
+        assert.ok(r.body.items.length >= 3);
+        assert.ok(r.body.items.every(i => (i.kind === 'start' || i.kind === 'wait') && i.audio && i.mime === 'audio/wav'));
+        assert.ok(ttsCalls.slice(n).every(c => c.voice === 'Sulafat'));
+        const made = ttsCalls.length;
+        await call('GET /api/voice/live/fillers', { user: { id: 4 }, query: { lang: 'tr' } });
+        assert.equal(ttsCalls.length, made, 'ikinci istekte yeniden seslendirilmez');
+        ttsFail = true;
+        const bad = await call('GET /api/voice/live/fillers', { user: { id: 3 }, query: { lang: 'en' } });
+        assert.deepEqual(bad.body.items, []);
+        ttsFail = false;
+        runtime = { ...base(), geminiTts: { key: '' } };
+        assert.deepEqual((await call('GET /api/voice/live/fillers', { user: { id: 3 }, query: {} })).body.items, []);
     });
 });
 
@@ -320,7 +416,8 @@ describe('Canlı görüşme akışı (sahte tarayıcı)', () => {
             createMediaStreamSource() { return node(); }
             createScriptProcessor() { const p = node(); this.proc = p; return p; }
             createBuffer(ch, len, rate) { const d = new Float32Array(len); return { duration: len / rate, getChannelData: () => d }; }
-            createBufferSource() { const s = { ...node(), started: false, stopped: false, start() { this.started = true; }, stop() { this.stopped = true; } }; sources.push(s); return s; }
+            createBufferSource() { const s = { ...node(), started: false, stopped: false, start(at) { this.started = true; this.at = at; }, stop() { this.stopped = true; } }; sources.push(s); return s; }
+            decodeAudioData(buf) { return Promise.resolve({ duration: 1.2, filler: Buffer.from(buf).toString('latin1') }); }
         }
         const track = { stopped: false, stop() { this.stopped = true; } };
         const saved = { window: global.window, navigator: global.navigator, WebSocket: global.WebSocket };
@@ -401,6 +498,55 @@ describe('Canlı görüşme akışı (sahte tarayıcı)', () => {
             await tick();
             assert.equal(ended, null, 'kullanıcı bitirince hata bildirilmez');
         } finally { env.restore(); }
+    });
+
+    it('model veri beklerken sessiz kalmaz: araç çağrılınca bekleme sözü çalar, cevap arkasından gelir', async () => {
+        const env = fakeEnv();
+        try {
+            const metrics = [];
+            let release = () => {};
+            var sess = VL.createLiveSession({
+                requestSession: async () => ({ token: 't', ws_url: 'wss://x.invalid', setup: {}, has_fallback: false }),
+                loadFillers: async () => [
+                    { kind: 'start', audio: Buffer.from('A1').toString('base64') },
+                    { kind: 'start', audio: Buffer.from('A2').toString('base64') },
+                    { kind: 'wait', audio: Buffer.from('W1').toString('base64') },
+                    { kind: 'kötü', audio: 'x' }
+                ],
+                runTool: () => new Promise(r => { release = r; }),
+                onMetrics: m => metrics.push(m)
+            });
+            await sess.start();
+            await tick();
+            const ws = env.sockets[0];
+            ws.serverSends({ setupComplete: {} });
+            assert.equal(sess.state, 'listening');
+            // Kullanıcı soruyor (modelin duyduğu metin gelir), model hemen araç çağırıyor
+            ws.serverSends({ serverContent: { inputTranscription: { text: '90 ile 110 beygir arası satışlar' } } });
+            assert.equal(sess.state, 'hearing');
+            env.sources.length = 0;
+            ws.serverSends({ toolCall: { functionCalls: [{ id: 'c1', name: 'query_sales', args: {} }] } });
+            assert.equal(sess.state, 'tool');
+            assert.equal(env.sources.length, 1, 'bekleme sözü hemen çalar');
+            assert.match(env.sources[0].buffer.filler, /^A[12]$/);
+            // Cevap gelince modelin sesi sözün arkasına sıralanır (üst üste binmez)
+            release('sonuç');
+            await tick();
+            ws.serverSends({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: VL.int16ToBase64(new Int16Array(2400)) } }] } } });
+            assert.equal(env.sources.length, 2);
+            assert.ok(env.sources[1].at >= env.sources[0].at + 1.2 - 1e-9);
+            assert.equal(metrics.length, 1);
+            assert.equal(metrics[0].filler, true);
+            // Model önce kendisi konuştuysa ikinci bir söz eklenmez
+            ws.serverSends({ serverContent: { turnComplete: true } });
+            env.sources.forEach(x => x.onended && x.onended());
+            ws.serverSends({ serverContent: { inputTranscription: { text: 'Konya?' } } });
+            ws.serverSends({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: VL.int16ToBase64(new Int16Array(240)) } }] } } });
+            const n = env.sources.length;
+            ws.serverSends({ toolCall: { functionCalls: [{ id: 'c2', name: 'query_sales', args: {} }] } });
+            assert.equal(env.sources.length, n);
+            release('x');
+        } finally { sess.stop(); env.restore(); }
     });
 
     it('ilk model bağlanmazsa ikinci model denenir; o da olmazsa eski yönteme dönmek için bildirir', async () => {

@@ -247,4 +247,116 @@ function speechHints(input, options) {
     return Array.from(out.values());
 }
 
-module.exports = { normalizeTurkishSpeech, speechHints, spellModelCodes, compileLexicon, integerToTurkish, numberTokenToTurkish, ordinalToTurkish };
+// ---------- canlı görüşme metni ----------
+// Canlı (doğal sesli) model, okuduğu metindeki İngilizce yazımı İngilizce aksanla söylüyor; talimat tek başına yetmiyor.
+// Bu yüzden modelin gördüğü her metinde (talimat, araç açıklaması, araç sonucu) marka adları sözlükteki Türkçe
+// okunuşla, model kodlarının harfleri Türkçe harf adlarıyla yazılır: "MASSEY FERGUSON" -> "Mesi Fırgısın",
+// "TD5.110" -> "te de 5 110" (rakamlar rakam kalır; model "beş yüz on" diye doğal okur).
+// Model araç çağırırken bu yazımları kullanır; fromLive* işlevleri onları veritabanındaki asıl adlara geri çevirir.
+const LETTER_BY_NAME = new Map(Object.entries(LETTERS).filter(([k]) => k !== 'Ğ').map(([k, v]) => [v, k]));
+const COMMON_WORDS = new Set(['a', 'e', 'ı', 'i', 'o', 'ö', 'u', 'ü', 'de', 've']);
+const IDENT_RE = /[A-Za-z0-9]*_[A-Za-z0-9_]*/g;
+const liveKey = s => String(s || '').toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]+/gu, '');
+
+function spellCodesForLive(input, aliases) {
+    const record = (orig, spelled) => {
+        if (aliases && aliases.size < 500) aliases.set(liveKey(spelled), orig);
+        return spelled;
+    };
+    let t = input.replace(new RegExp(MODEL_CODE_SRC, 'gu'), (m, pre, sep, num, post) => {
+        if (UNITS.some(([re]) => re.test(pre))) return m;
+        if (/\s/.test(sep) && (pre.length > 3 || (pre.length === 1 && !/[./]/.test(num) && !post))) return m;
+        return record(m, `${spellLetters(pre)} ${num.split(/[./]/).join(' ')}${post ? ' ' + spellLetters(post) : ''}`);
+    });
+    t = t.replace(new RegExp(NUM_SUFFIX_SRC, 'gu'), (m, num, post) =>
+        (UNITS.some(([re]) => re.test(post)) ? m : record(m, `${num} ${spellLetters(post)}`)));
+    return t;
+}
+
+// Modelin göreceği metin. options.compiled: derlenmiş sözlük; options.aliases: Map (yazılış -> asıl kod) doldurulur.
+function toLiveText(input, options) {
+    const opts = options || {};
+    const text = String(input == null ? '' : input);
+    if ((opts.lang || 'tr') !== 'tr' || !text) return text;
+    const keep = [];
+    // query_sales, hp_min gibi tanımlayıcılar olduğu gibi kalsın.
+    let t = text.replace(IDENT_RE, m => (m.includes('_') ? `\u0001${keep.push(m) - 1}\u0002` : m));
+    t = applyLexicon(t, opts.compiled || null);
+    t = spellCodesForLive(t, opts.aliases);
+    return t.replace(/\u0001(\d+)\u0002/g, (m, i) => keep[Number(i)]);
+}
+
+// Araç açıklamalarındaki ve parametre açıklamalarındaki metin de aynı biçime getirilir (adlar ve enum değerleri değişmez).
+function toLiveDeclaration(decl, options) {
+    const walk = node => {
+        if (Array.isArray(node)) return node.map(walk);
+        if (!node || typeof node !== 'object') return node;
+        const out = {};
+        for (const [k, v] of Object.entries(node)) {
+            out[k] = k === 'description' && typeof v === 'string' ? toLiveText(v, options) : (k === 'enum' || k === 'name' ? v : walk(v));
+        }
+        return out;
+    };
+    return walk(decl);
+}
+
+// Tek bir marka adı: sözlükteki okunuşla aynıysa asıl yazımı döner ("Mesi Fırgısın" -> "MASSEY FERGUSON").
+function fromLiveName(value, compiled) {
+    const v = String(value == null ? '' : value).trim();
+    if (!v || !compiled) return v;
+    const k = liveKey(v);
+    const hit = compiled.list.find(e => liveKey(e.say) === k);
+    return hit ? hit.term : v;
+}
+
+// Model adı: önce bu görüşmede gönderilen yazılışlar, sonra harf adları ("te de 5 110" -> "TD 5 110").
+function fromLiveModel(value, aliases) {
+    const v = String(value == null ? '' : value).trim();
+    if (!v) return v;
+    if (aliases && aliases.has(liveKey(v))) return aliases.get(liveKey(v));
+    const words = v.toLocaleLowerCase('tr').replace(/çift\s+ve/g, 'w').split(/[\s.\-/]+/).filter(Boolean);
+    let letters = 0;
+    let digits = 0;
+    let plain = 0; // "ve", "de" gibi gündelik sözcük olmayan harf adı sayısı
+    const out = [];
+    for (const w of words) {
+        if (/^\d+$/.test(w)) { digits++; out.push(w); continue; }
+        const L1 = w === 'w' ? 'W' : LETTER_BY_NAME.get(w);
+        if (!L1) return v;
+        letters++;
+        if (!COMMON_WORDS.has(w)) plain++;
+        out.push(L1);
+    }
+    if (!letters || !digits || !plain) return v;
+    return out.reduce((acc, x) => (acc && /\d$/.test(acc) && /^\d/.test(x) ? `${acc} ${x}` : acc + x), '');
+}
+
+// Serbest metin (veri sorusu): bu görüşmede gönderilen kod yazılışları ve büyük harfle başlayan marka okunuşları
+// asıl adlara çevrilir. "fiyat" gibi gündelik sözcükler çevrilmez.
+function fromLiveText(input, options) {
+    const opts = options || {};
+    let t = String(input == null ? '' : input);
+    if (!t) return t;
+    const aliases = opts.aliases;
+    if (aliases && aliases.size) {
+        for (const [, orig] of Array.from(aliases.entries()).sort((a, b) => b[0].length - a[0].length)) {
+            const spelled = spellCodesForLive(orig, null);
+            if (spelled === orig) continue;
+            const re = new RegExp(`${NOT_WORD_BEFORE}${spelled.split(/\s+/).map(escapeRe).join('\\s+')}${NOT_WORD_AFTER}`, 'giu');
+            t = t.replace(re, orig);
+        }
+    }
+    const compiled = opts.compiled;
+    if (compiled) {
+        const entries = compiled.list
+            .filter(e => /^\p{Lu}/u.test(e.say) && !['fiyat', 'klas'].includes(e.say.toLocaleLowerCase('tr')) && liveKey(e.say) !== liveKey(e.term))
+            .sort((a, b) => b.say.length - a.say.length);
+        for (const e of entries) {
+            const re = new RegExp(`${NOT_WORD_BEFORE}${e.say.split(/\s+/).map(escapeRe).join('\\s+')}${NOT_WORD_AFTER}`, 'gu');
+            t = t.replace(re, e.term);
+        }
+    }
+    return t;
+}
+
+module.exports = { normalizeTurkishSpeech, speechHints, spellModelCodes, compileLexicon, integerToTurkish, numberTokenToTurkish, ordinalToTurkish, toLiveText, toLiveDeclaration, fromLiveName, fromLiveModel, fromLiveText };

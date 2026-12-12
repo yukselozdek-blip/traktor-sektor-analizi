@@ -440,29 +440,34 @@ function formatAnswer({ f, notes, summary, prev, rows, latest, missing }) {
 }
 
 // ---------- çalıştırıcı ----------
-function createSalesQuery(pool) {
+// Aynı soru (aynı süzgeç ve dönem) kısa süre içinde yeniden sorulursa veritabanına gidilmez: veri ayda bir yüklenir.
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const CACHE_MAX = 300;
+
+function createSalesQuery(pool, options) {
+    const ttl = options && Number.isFinite(options.cacheMs) ? options.cacheMs : CACHE_TTL_MS;
+    const cache = new Map();
+
     async function existsCheck(f) {
-        const missing = [];
         const q = async (sql, values) => { try { const r = await pool.query(sql, values); return r.rows.length > 0; } catch (_) { return true; } };
+        const checks = [];
         for (const b of f.brands) {
-            const ok = await q(`/* sales:exists-brand */ SELECT 1 FROM tuik_veri tv WHERE ${foldSql(BRAND_NORM)} LIKE $1 OR (length(${foldSql(BRAND_NORM)}) >= 4 AND $2 LIKE ${foldSql(BRAND_NORM)} || '%') LIMIT 1`, [b.key + '%', b.key]);
-            if (!ok) missing.push(`"${b.raw}" adlı bir marka veride bulunamadı. Adı farklı söylenmiş olabilir.`);
+            checks.push(q(`/* sales:exists-brand */ SELECT 1 FROM tuik_veri tv WHERE ${foldSql(BRAND_NORM)} LIKE $1 OR (length(${foldSql(BRAND_NORM)}) >= 4 AND $2 LIKE ${foldSql(BRAND_NORM)} || '%') LIMIT 1`, [b.key + '%', b.key])
+                .then(ok => (ok ? null : `"${b.raw}" adlı bir marka veride bulunamadı. Adı farklı söylenmiş olabilir.`)));
         }
         for (const pr of f.provinces) {
-            const ok = await q(`/* sales:exists-province */ SELECT 1 FROM tuik_veri tv WHERE ${foldSql('tv.sehir_adi')} LIKE $1 LIMIT 1`, [pr.key + '%']);
-            if (!ok) missing.push(`"${pr.raw}" adlı bir il veride bulunamadı.`);
+            checks.push(q(`/* sales:exists-province */ SELECT 1 FROM tuik_veri tv WHERE ${foldSql('tv.sehir_adi')} LIKE $1 LIMIT 1`, [pr.key + '%'])
+                .then(ok => (ok ? null : `"${pr.raw}" adlı bir il veride bulunamadı.`)));
         }
         if (f.model) {
-            const ok = await q(`/* sales:exists-model */ SELECT 1 FROM tuik_veri tv LEFT JOIN teknik_veri t ON UPPER(t.tuik_model_adi) = UPPER(tv.tuik_model_adi) WHERE ${foldSql('t.model')} || '|' || ${foldSql('tv.tuik_model_adi')} LIKE $1 LIMIT 1`, ['%' + f.model.key + '%']);
-            if (!ok) missing.push(`"${f.model.raw}" adlı bir model veride bulunamadı.`);
+            checks.push(q(`/* sales:exists-model */ SELECT 1 FROM tuik_veri tv LEFT JOIN teknik_veri t ON UPPER(t.tuik_model_adi) = UPPER(tv.tuik_model_adi) WHERE ${foldSql('t.model')} || '|' || ${foldSql('tv.tuik_model_adi')} LIKE $1 LIMIT 1`, ['%' + f.model.key + '%'])
+                .then(ok => (ok ? null : `"${f.model.raw}" adlı bir model veride bulunamadı.`)));
         }
-        return missing;
+        return (await Promise.all(checks)).filter(Boolean);
     }
 
     // Döner: { ok, text, data } ya da { ok:true, clarify:true, text } ya da hata fırlatır.
-    async function run(rawArgs, latest) {
-        const n = normalizeSalesArgs(rawArgs, latest);
-        if (n.clarify) return { ok: true, clarify: true, text: n.clarify };
+    async function compute(n, latest) {
         const f = n.filters;
         const latestTxt = latest && latest.year ? `${MONTHS_TR[(Number(latest.month) || 12) - 1]} ${latest.year}` : null;
         if (f.beyond) {
@@ -471,20 +476,24 @@ function createSalesQuery(pool) {
                 text: `VERİ YOK: ${f.periodLabel} için henüz veri yok.${latestTxt ? ` Verideki en son ay ${latestTxt}.` : ''}\nKaynak: TÜİK tescil verisi.`
             };
         }
+        // Toplam, sıralama ve geçen yıl karşılaştırması aynı anda sorulur (sırayla değil).
         const s = buildSummarySql(f);
-        const summary = (await pool.query(s.text, s.values)).rows[0] || {};
+        const g = f.group !== 'none' ? buildGroupSql(f) : null;
+        const ps = f.from && f.from.y === f.to.y ? buildSummarySql(f, 1) : null;
+        const [sumRes, groupRes, prevRes] = await Promise.all([
+            pool.query(s.text, s.values),
+            g ? pool.query(g.text, g.values) : null,
+            ps ? pool.query(ps.text, ps.values) : null
+        ]);
+        const summary = (sumRes && sumRes.rows[0]) || {};
         const total = Number(summary.total) || 0;
         let rows = [];
         let prev = null;
         let missing = [];
         if (total > 0) {
-            if (f.group !== 'none') {
-                const g = buildGroupSql(f);
-                rows = (await pool.query(g.text, g.values)).rows || [];
-            }
-            if (f.from && f.from.y === f.to.y) {
-                const ps = buildSummarySql(f, 1);
-                const pr = (await pool.query(ps.text, ps.values)).rows[0] || {};
+            rows = (groupRes && groupRes.rows) || [];
+            if (prevRes) {
+                const pr = prevRes.rows[0] || {};
                 prev = { total: Number(pr.total) || 0, label: periodLabel({ y: f.from.y - 1, m: f.from.m }, { y: f.to.y - 1, m: f.to.m }) };
             }
         } else {
@@ -496,7 +505,20 @@ function createSalesQuery(pool) {
             data: { total, market_total: Number(summary.market_total) || 0, unknown_hp: Number(summary.unknown_hp) || 0, period: f.periodLabel, rows }
         };
     }
-    return { run };
+
+    async function run(rawArgs, latest) {
+        const n = normalizeSalesArgs(rawArgs, latest);
+        if (n.clarify) return { ok: true, clarify: true, text: n.clarify };
+        if (!ttl) return compute(n, latest);
+        const key = JSON.stringify([n, latest && latest.year, latest && latest.month]);
+        const hit = cache.get(key);
+        if (hit && Date.now() - hit.at < ttl) return hit.value;
+        const value = await compute(n, latest);
+        if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
+        cache.set(key, { at: Date.now(), value });
+        return value;
+    }
+    return { run, clearCache: () => cache.clear() };
 }
 
 // ---------- serbest metinden yakalama (web sohbeti, WhatsApp, temel sesli mod) ----------

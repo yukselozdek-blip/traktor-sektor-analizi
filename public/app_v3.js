@@ -12983,6 +12983,16 @@ function voiceLiveUi(on) {
     const hang = voiceEl('Hangup');
     if (hang) hang.hidden = !on;
 }
+const voiceLiveFillerCache = {};
+function voiceLiveFillers(lang) {
+    if (!voiceLiveFillerCache[lang]) {
+        voiceLiveFillerCache[lang] = API.request('GET', `/api/voice/live/fillers?lang=${encodeURIComponent(lang)}`, null, { timeoutMs: 20000 })
+            .then(r => (r && Array.isArray(r.items) ? r.items : []))
+            .then(items => { if (!items.length) delete voiceLiveFillerCache[lang]; return items; })
+            .catch(() => { delete voiceLiveFillerCache[lang]; return []; });
+    }
+    return voiceLiveFillerCache[lang];
+}
 function voiceLiveStart() {
     if (voiceState.live) return;
     voiceStopSpeaking();
@@ -13006,7 +13016,11 @@ function voiceLiveStart() {
             if (st === 'listening') voiceBuzz();
         },
         onCaption: (text, who) => { if (voiceState.live === session) voiceSetCaption(text, who); },
-        onEnd: (reason, err) => { if (voiceState.live === session) voiceLiveEnded(reason, err); }
+        onEnd: (reason, err) => { if (voiceState.live === session) voiceLiveEnded(reason, err); },
+        // Bekleme sözleri (modelle aynı ses) bir kez alınır, sayfa açık kaldıkça yeniden kullanılır.
+        loadFillers: () => voiceLiveFillers(lang),
+        // Gecikme ölçümü: tarayıcı konsolunda görülür (sözün bitişinden ilk sese, veri sorgusu süresi).
+        onMetrics: m => { try { console.info('[canlı görüşme] süre (ms):', m); } catch (_) { /* yok say */ } }
     });
     voiceState.live = session;
     voiceLiveUi(true);
