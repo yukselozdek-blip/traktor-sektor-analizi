@@ -12282,7 +12282,9 @@ const voiceState = {
     // Telefon: tek ses öğesi (iOS'ta dokunuşla kilidi açılır), dinlemeyi iptal bayrağı, oturum içi geçmiş anahtarı
     player: null, silentUrl: null, unlocked: false, audioDone: null, speakBlocked: false, cancelListen: false, historyKey: '',
     // Telefonda sesli görüşme görünümü: etkin mi, dinleme kendiliğinden mi başladı, ekranı açık tutma kilidi, çalınamayan cevap
-    call: false, autoListen: false, wakeLock: null, replayPending: null
+    call: false, autoListen: false, wakeLock: null, replayPending: null,
+    // Canlı görüşme (Gemini Live): açık oturum; açılamazsa bu sayfa ziyaretinde eski yönteme dönülür
+    live: null, liveFailed: false
 };
 function voiceEl(name) { return document.getElementById(voiceState.ui + name); }
 // Etkin görünüm ekranda mı? (Panel kapatıldıysa gelen cevap sesli okunmaz, mikrofon yeniden açılmaz.)
@@ -12338,6 +12340,8 @@ function voiceCallMarkup(p) {
                 <span class="voice-orb__core" aria-hidden="true"><i class="fas fa-microphone voice-orb__icon"></i></span>
             </button>
             <p class="voice-call__status" id="${p}CallStatus" role="status"></p>
+            <p class="voice-call__live" id="${p}LiveNote" hidden><span class="voice-call__live-dot" aria-hidden="true"></span>Mikrofon açık, görüşme sürüyor</p>
+            <button type="button" class="voice-call__hangup" id="${p}Hangup" hidden><i class="fas fa-phone-slash" aria-hidden="true"></i><span>Görüşmeyi bitir</span></button>
         </div>
         <p class="voice-call__caption" id="${p}Caption" data-i18n-skip></p>
         <div class="voice-call__actions">
@@ -12430,7 +12434,12 @@ function voiceLevelTick(ts) {
     const ph = voiceState.phase;
     const t = ts / 1000;
     let target = 0;
-    if (ph === 'speaking') {
+    if (voiceState.live) {
+        // Canlı görüşmede küre gerçek sesle kıpırdar: konuşurken modelin sesi, dinlerken mikrofon.
+        const lv = voiceState.live.level();
+        const base = ph === 'thinking' ? 0.14 + 0.1 * (0.5 + 0.5 * Math.sin(t * 3.2)) : ph === 'listening' ? 0.08 + 0.04 * Math.sin(t * 2.4) : 0;
+        target = Math.max(base, lv);
+    } else if (ph === 'speaking') {
         if (voiceLevel.analyser && voiceState.audio) {
             voiceLevel.analyser.getByteTimeDomainData(voiceLevel.data);
             let sum = 0;
@@ -12534,7 +12543,7 @@ function voiceSetPhase(phase, text) {
     };
     if (st) st.textContent = text || labels[phase] || '';
     const callLabels = {
-        idle: 'Konuşmak için dokunun',
+        idle: 'Konuşmak için küreye bir kez dokunun',
         listening: 'Dinliyorum',
         thinking: 'Düşünüyorum',
         speaking: 'Konuşuyor · sözünü kesmek için dokunun'
@@ -12548,8 +12557,9 @@ function voiceSetPhase(phase, text) {
     const orb = voiceEl('Orb');
     if (orb) {
         const orbLabel = { idle: 'Konuşmak için dokunun', listening: 'Dinlemeyi bitir ve sor', thinking: 'Cevap hazırlanıyor', speaking: 'Sözünü kes ve konuş' };
-        orb.setAttribute('aria-label', orbLabel[phase] || orbLabel.idle);
-        orb.disabled = phase === 'thinking';
+        // Canlı görüşmede küreye dokunmak görüşmeyi bitirir (her durumda).
+        orb.setAttribute('aria-label', voiceState.live ? 'Görüşmeyi bitir' : (orbLabel[phase] || orbLabel.idle));
+        orb.disabled = !voiceState.live && phase === 'thinking';
     }
     const mic = voiceEl('Mic');
     if (mic) {
@@ -12947,7 +12957,92 @@ function voiceWatchSilence(stream, recorder) {
     }, 100);
 }
 
+// ---- Canlı görüşme (Gemini Live) ----
+// Açılış sayfasında küreye bir kez dokununca görüşme açılır ve "Görüşmeyi bitir"e (ya da küreye yeniden
+// dokunmaya) kadar açık kalır. Mikrofon sürekli dinler; kullanıcı konuşunca model susar.
+// Sunucu canlı görüşmeyi açamazsa (kapalı, anahtar yok, bağlantı kurulamadı) eski yönteme dönülür.
+function voiceLiveEnabled() {
+    return voiceState.ui === 'voice' && voiceState.call && !!(voiceState.cfg && voiceState.cfg.live)
+        && !!window.VoiceLive && !voiceState.liveFailed;
+}
+const VOICE_LIVE_TEXT = {
+    connecting: ['thinking', 'Bağlanıyorum…'],
+    listening: ['listening', 'Sizi dinliyorum, konuşabilirsiniz'],
+    hearing: ['listening', 'Dinliyorum…'],
+    thinking: ['thinking', 'Düşünüyorum…'],
+    tool: ['thinking', 'Verilere bakıyorum…'],
+    speaking: ['speaking', 'Konuşuyorum, sözümü kesebilirsiniz'],
+    reconnecting: ['thinking', 'Bağlantı yenileniyor, bir saniye…']
+};
+function voiceLiveUi(on) {
+    const root = voiceEl('Root');
+    if (root) root.toggleAttribute('data-live', !!on);
+    const note = voiceEl('LiveNote');
+    if (note) note.hidden = !on;
+    const hang = voiceEl('Hangup');
+    if (hang) hang.hidden = !on;
+}
+function voiceLiveStart() {
+    if (voiceState.live) return;
+    voiceStopSpeaking();
+    voiceCancelListening();
+    voiceState.replayPending = null;
+    if (window.isSecureContext === false) return voiceSetPhase('idle', voiceErr('insecure'));
+    if (navigator.onLine === false) return voiceSetPhase('idle', voiceErr('offline'));
+    const lang = voiceLang();
+    const session = window.VoiceLive.createLiveSession({
+        workletUrl: 'voice-live-worklet.js?v=1.0',
+        requestSession: (idx, handle) => API.request('POST', '/api/voice/live/session',
+            handle ? { lang, model_index: idx, resume_handle: handle } : { lang, model_index: idx }, { timeoutMs: 20000 }),
+        runTool: async (name, args) => {
+            const r = await API.request('POST', '/api/voice/live/tool', { name, args }, { timeoutMs: 60000 });
+            return (r && r.result) || '';
+        },
+        onState: st => {
+            if (voiceState.live !== session) return;
+            const m = VOICE_LIVE_TEXT[st];
+            if (m) voiceSetPhase(m[0], m[1]);
+            if (st === 'listening') voiceBuzz();
+        },
+        onCaption: (text, who) => { if (voiceState.live === session) voiceSetCaption(text, who); },
+        onEnd: (reason, err) => { if (voiceState.live === session) voiceLiveEnded(reason, err); }
+    });
+    voiceState.live = session;
+    voiceLiveUi(true);
+    voiceKeepAwake(true);
+    session.start();
+}
+// Kullanıcı bitirdi ya da sayfadan çıkıldı: bağlantı, mikrofon ve ses tamamen kapanır.
+function voiceLiveStop(text) {
+    const session = voiceState.live;
+    if (!session) return;
+    voiceState.live = null;
+    session.stop();
+    voiceLiveUi(false);
+    voiceSetPhase('idle', text);
+}
+function voiceLiveEnded(reason, err) {
+    voiceState.live = null;
+    voiceLiveUi(false);
+    const k = voiceKit();
+    if (reason === 'mic') return voiceSetPhase('idle', voiceErr(k ? k.mediaErrorCode(err) : 'not-allowed'));
+    const st = err && err.status;
+    if (st === 401) return voiceSetPhase('idle');
+    if (st === 402) return voiceSetPhase('idle', 'Bu özellik mevcut paketinizde yok veya aboneliğiniz aktif değil.');
+    if (st === 429) {
+        return voiceSetPhase('idle', err.code === 'VOICE_DAILY_LIMIT' ? err.message : 'Çok hızlı denediniz veya aylık AI kotanız doldu. Biraz sonra tekrar deneyin.');
+    }
+    if (reason === 'dropped') return voiceSetPhase('idle', 'Bağlantı koptu. Devam etmek için küreye yeniden dokunun.');
+    if (navigator.onLine === false) return voiceSetPhase('idle', voiceErr('offline'));
+    // Canlı görüşme açılamadı: bu ziyarette eski yöntemle devam edilir (dinlemeye hemen geçilir).
+    voiceState.liveFailed = true;
+    voiceSetPhase('idle');
+    if (voiceUiVisible() && voiceMicAvailable()) voiceStartListening();
+}
+
 function voiceMicClick() {
+    if (voiceState.live) return voiceLiveStop();
+    if (voiceLiveEnabled()) return voiceLiveStart();
     voiceUnlockAudio();
     if (voiceState.phase === 'listening') return voiceStopListening();
     // Görüşmede konuşurken dokunmak sözünü keser ve hemen dinlemeye geçer.
@@ -12968,6 +13063,7 @@ async function voiceClear() {
 
 // Sayfadan çıkınca mikrofon ve ses kapanır.
 function voiceTeardown() {
+    voiceLiveStop();
     voiceCancelListening();
     voiceStopSpeaking();
     voiceKeepAwake(false);
@@ -12978,6 +13074,7 @@ async function loadVoicePage() {
     if (!content) return;
     voiceDockClose();
     voiceState.ui = 'voice';
+    voiceState.liveFailed = false;
     content.innerHTML = `
         <div class="chatbot-page voice-page" id="voiceRoot" data-phase="idle">
             <div class="chatbot-header">
@@ -13012,6 +13109,7 @@ async function loadVoicePage() {
     document.getElementById('voiceStop').addEventListener('click', voiceStopSpeaking);
     document.getElementById('voiceBack').addEventListener('click', () => navigateTo(getHomePage()));
     document.getElementById('voiceOrb').addEventListener('click', voiceMicClick);
+    document.getElementById('voiceHangup').addEventListener('click', () => voiceLiveStop());
     document.getElementById('voiceEnd').addEventListener('click', () => navigateTo(getHomePage()));
     document.getElementById('voiceMenu').addEventListener('click', () => { voiceTeardown(); navigateTo(getHomePage()); });
     document.getElementById('voiceSpeakOn').addEventListener('change', e => { voiceState.speakOn = e.target.checked; if (!e.target.checked) voiceStopSpeaking(); });
@@ -13218,6 +13316,7 @@ function bindVoiceDock() {
     // Telefon kilitlenip açılınca ekran kilidi yeniden istenir; arka plana geçince dinleme bırakılır.
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') { if (voiceState.call && voiceUiVisible()) voiceKeepAwake(true); }
+        else if (voiceState.live) voiceLiveStop('Ekran kapanınca görüşme bitti. Devam etmek için küreye dokunun.');
         else if (voiceState.call && voiceState.phase === 'listening') voiceCancelListening();
     });
 }

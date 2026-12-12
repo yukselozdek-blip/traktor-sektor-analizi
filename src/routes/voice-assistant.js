@@ -40,6 +40,7 @@ const QUERY_TOOL = {
 };
 const providers = require('../lib/ai-providers');
 const { toSpeechText, buildSystemPrompt, splitSpeechChunks, LANGS } = require('../lib/voice-text');
+const live = require('../lib/voice-live');
 
 const MAX_TEXT_CHARS = 600;
 const MAX_AUDIO_B64 = 900 * 1024; // ~650 KB ses (yaklaşık 1 dakika)
@@ -66,6 +67,8 @@ module.exports = function registerVoiceAssistant(app, ctx) {
     const speakMinimax = ctx.speakMinimax || providers.speakMinimax;
     const speakGemini = ctx.speakGemini || providers.speakGemini;
     const transcribeGemini = ctx.transcribeGemini || providers.transcribeGemini;
+    const createLiveToken = ctx.createLiveToken || live.createLiveToken;
+    const liveEnv = ctx.env || process.env;
     // Sunucuda konuşma tanıma: OpenAI seçiliyse o; değilse Gemini anahtarı varsa Gemini (tarayıcısında tanıma olmayanlar için).
     const sttEngine = cfg => (!cfg || !cfg.configured) ? null
         : (cfg.sttMode === 'openai' ? 'openai' : (cfg.geminiTts && cfg.geminiTts.key ? 'gemini' : null));
@@ -191,6 +194,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 stt: sttEngine(cfg) ? 'server' : 'browser',
                 tts: cfg.configured && SERVER_TTS.includes(cfg.ttsMode) ? 'server' : 'browser',
                 web_search: !!(cfg.configured && cfg.webSearch),
+                live: live.liveAvailable(cfg, liveEnv),
                 max_chars: MAX_TEXT_CHARS
             });
         } catch (err) {
@@ -273,6 +277,58 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 return res.status(500).json({ ok: false, error: 'Soru işlenirken hata oluştu. Lütfen tekrar deneyin.', elapsed_ms: Date.now() - t0 });
             }
         });
+
+    // ---------- canlı görüşme (Gemini Live) ----------
+    // Tarayıcı bu uçtan tek kullanımlık jeton ve bağlantı ayarını alır, sesi doğrudan Gemini'ye akıtır.
+    // Her görüşme başlangıcı günlük sınırda bir soru sayılır; her veri sorgusu da ayrıca sayılır.
+    app.post('/api/voice/live/session', authMiddleware, featureGate(), askLimiter, voiceDailyLimit, requireAiQuota(), async (req, res) => {
+        const uid = req.user.id;
+        try {
+            const cfg = await store.getRuntime();
+            if (!live.liveAvailable(cfg, liveEnv)) return res.status(409).json({ ok: false, error: 'Canlı görüşme kapalı' });
+            const b = req.body || {};
+            const lang = LANGS[b.lang] ? b.lang : 'tr';
+            const models = live.liveModels(liveEnv);
+            const idx = Number.isInteger(b.model_index) && b.model_index >= 0 && b.model_index < models.length ? b.model_index : 0;
+            const model = models[idx];
+            const resumeHandle = typeof b.resume_handle === 'string' && /^[A-Za-z0-9_\-=.:/+]{1,512}$/.test(b.resume_handle) ? b.resume_handle : null;
+            let latest = null;
+            try { latest = await getLatestSalesPeriod(); } catch (_) { latest = null; }
+            const setup = live.buildLiveSetup({
+                model, lang, latest, persona: cfg.persona, voice: cfg.geminiTts.voice,
+                webSearch: cfg.webSearch, queryTool: QUERY_TOOL, resumeHandle
+            });
+            const tok = await createLiveToken(cfg.geminiTts.key, model);
+            if (!resumeHandle) await recordAiUsage(uid, 'voice_assistant', String(model).slice(0, 80), 0, 0, req);
+            res.json({
+                ok: true, token: tok.token, expires_at: tok.expiresAt, ws_url: live.LIVE_WS_URL,
+                model, has_fallback: idx < models.length - 1, setup, greeting: live.GREETING_NOTE, silence_note: live.SILENCE_NOTE, lang
+            });
+        } catch (err) {
+            const detail = safeDetail(err && err.detail, null);
+            console.error(`voice live session error: status=${err && err.status} detail=${detail}`);
+            let msg = 'Canlı görüşme şu an başlatılamadı.';
+            if (req.user && req.user.role === 'admin' && err && err.status) msg += ` (Yönetici bilgisi: Google ${err.status}: ${detail})`;
+            res.status(502).json({ ok: false, error: msg });
+        }
+    });
+
+    const toolLimiter = userLimiter('live-tool', 30, 'Çok fazla veri sorgusu. Bir dakika sonra tekrar deneyin.');
+    app.post('/api/voice/live/tool', authMiddleware, featureGate(), toolLimiter, voiceDailyLimit, async (req, res) => {
+        const uid = req.user.id;
+        try {
+            const b = req.body || {};
+            if (b.name !== QUERY_TOOL.name) return res.status(400).json({ ok: false, error: 'Bilinmeyen araç' });
+            const q = String((b.args && b.args.question) || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+            if (!q) return res.json({ ok: true, result: 'Soru boş.' });
+            const r = await resolveAssistantQuestion(q, `voice:${uid}`);
+            await recordAiUsage(uid, 'voice_assistant', 'live-data', 0, 0, req);
+            res.json({ ok: true, result: String((r && r.answer) || 'Veri bulunamadı.').slice(0, 6000) });
+        } catch (err) {
+            logRouteError(req, err, 'POST /api/voice/live/tool');
+            res.status(500).json({ ok: false, error: 'Veri sorgusu çalışmadı' });
+        }
+    });
 
     app.post('/api/voice/transcribe', authMiddleware, featureGate(), validateVoiceAudio, audioLimiter, async (req, res) => {
         try {

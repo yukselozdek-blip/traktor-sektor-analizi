@@ -2,6 +2,14 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 12 Aralık 2026 — Canlı sesli görüşme (Gemini Live)
+- Küreye bir kez dokununca görüşme açılır ve kapatılana kadar açık kalır: mikrofon sürekli dinler, konuşma bitince cevap hemen sesli başlar (her soruda kayıt, yazıya çevirme, cevap ve seslendirme zincirini beklemek yok). Kullanıcı konuşmaya başlayınca asistan susar.
+- Kürenin altında açık durum yazısı (ör. "Sizi dinliyorum, konuşabilirsiniz", "Düşünüyorum…", "Verilere bakıyorum…", "Konuşuyorum, sözümü kesebilirsiniz"), yeşil "Mikrofon açık, görüşme sürüyor" işareti ve büyük kırmızı "Görüşmeyi bitir" düğmesi. Küreye yeniden dokunmak da görüşmeyi bitirir; bitince bağlantı, mikrofon ve ses tamamen kapanır. Ekran kilitlenince görüşme biter.
+- Asistan açılışta kısaca selamlar ve nasıl konuşulacağını söyler; uzun sessizlikte (en çok iki kez) nazikçe yol gösterir, örnek soru önerir. Satış verileri sorularında uygulama verisi aracı sunucuda, kullanıcının kendi yetkisiyle çalışır (`POST /api/voice/live/tool`).
+- Google anahtarı tarayıcıya gitmez: sunucu tek kullanımlık, kısa ömürlü bir jeton üretir (`POST /api/voice/live/session`), model jetona kilitlidir. CSP `connect-src` yalnızca `wss://generativelanguage.googleapis.com` ile genişletildi.
+- Model sırası: `gemini-3.8-live`, bağlanamazsa `gemini-3.1-flash-live-preview`; `VOICE_LIVE_MODEL` ile öne alınabilir, `VOICE_LIVE=off` canlı görüşmeyi kapatır. Ses yönetimdeki Gemini sesidir (varsayılan Sulafat, kadın). Bağlantı koparsa oturum en çok üç kez kaldığı yerden sürdürülür.
+- Canlı görüşme açılamazsa (Gemini anahtarı yok, kapalı, bağlantı kurulamadı) aynı ziyarette eski yönteme kendiliğinden dönülür. Görüşme başlangıcı ve her veri sorgusu günlük sınırda bir soru sayılır.
+
 ### 12 Aralık 2026 — Küre masaüstünde de açılış sayfası
 - Uygulama her cihazda konuşma küresiyle açılır: masaüstünde de kenar çubuğu ve üst çubuk olmadan tam ekran, ortada yalnız küre. Sol üstteki küçük düğme uygulamanın geri kalanına götürür (masaüstünde Marka Merkezi ya da yöneticide genel pano, telefonda Özet).
 - Eski sekmede ya da yer iminde kalan `#/brand-hub`, `#/dashboard` veya `#/mobile` adresi küreyi atlatmaz; başka bir sayfanın adresiyle (ör. ödeme dönüşü, yenileme) gelinirse o sayfa açılır. Sesli asistan paketi olmayan kullanıcı açılışta ana sayfaya gider.
