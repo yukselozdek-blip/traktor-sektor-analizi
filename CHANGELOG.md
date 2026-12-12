@@ -2,6 +2,12 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 12 Aralık 2026 — Marka adları yazıldığı gibi, Türkçe okunur
+- MASSEY FERGUSON'un başlangıç okunuşu İngilizce söylenişi taklit ediyordu ("Mesi Fırgısın"). Türkiye'de söylendiği gibi "Masey Ferguson" oldu (migration 018). Yalnızca panelden değiştirilmemiş başlangıç kaydı güncellenir; panelde girilmiş okunuş korunur.
+- Canlı görüşme talimatı: marka adları yazıldığı gibi, harf harf Türkçe seslerle okunur, İngilizce söyleniş taklit edilmez. Model kodlarının Türkçe harf adlarıyla yazımı ("te de 5 110") değişmedi.
+- Model araca markayı asıl yazımıyla ("Massey Ferguson") ya da sözlükteki okunuşla gönderse de sunucu tanır.
+- Diğer başlangıç okunuşları (New Holland, John Deere …) şimdilik aynı; yönetim panelindeki Yapay Zekâ Araçları sayfasından düzenlenebilir.
+
 ### 12 Aralık 2026 — Canlı görüşmede bekleme sözleri, daha hızlı cevap, Türkçe yazımla marka adları
 - Sessizlik kalmaz: model veri aracını çağırınca ya da söz bittikten ~1,4 sn sonra hâlâ ses yoksa uygulama, modelle aynı sesle (yönetimdeki Gemini sesi, varsayılan Sulafat) önceden seslendirilmiş kısa bir söz çalar: "Hemen bakıyorum.", "Bir saniye, rakamlara bakıyorum.", "Tamam, hemen kontrol ediyorum." Sorgu 3,5 sn'yi geçerse "Rakamları topluyorum, az kaldı." Modelin cevabı sözün arkasına sıralanır, üst üste binmez; model kendisi bir şey söylediyse söz çalınmaz. Sözler sunucuda bir kez seslendirilip bellekte tutulur (`GET /api/voice/live/fillers`); üretilemezse görüşme sözsüz sürer.
 - Daha hızlı: model sözün bittiğini 0,8 yerine 0,5 sn sessizlikte anlar; veri aracının kullanım kaydı cevabı bekletmez; verideki en son dönem bir dakika önbellekte; satış sorgusunun toplam, sıralama ve geçen yıl karşılaştırması aynı anda çalışır; aynı süzgeçle sorulan soru 10 dakika veritabanına gitmez. Model kendi talimatında aracı hemen çağırır ve sonuçtan sonra ilk cümlede rakamı söyler.

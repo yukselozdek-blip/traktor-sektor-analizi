@@ -250,7 +250,7 @@ function speechHints(input, options) {
 // ---------- canlı görüşme metni ----------
 // Canlı (doğal sesli) model, okuduğu metindeki İngilizce yazımı İngilizce aksanla söylüyor; talimat tek başına yetmiyor.
 // Bu yüzden modelin gördüğü her metinde (talimat, araç açıklaması, araç sonucu) marka adları sözlükteki Türkçe
-// okunuşla, model kodlarının harfleri Türkçe harf adlarıyla yazılır: "MASSEY FERGUSON" -> "Mesi Fırgısın",
+// okunuşla, model kodlarının harfleri Türkçe harf adlarıyla yazılır: "MASSEY FERGUSON" -> "Masey Ferguson",
 // "TD5.110" -> "te de 5 110" (rakamlar rakam kalır; model "beş yüz on" diye doğal okur).
 // Model araç çağırırken bu yazımları kullanır; fromLive* işlevleri onları veritabanındaki asıl adlara geri çevirir.
 const LETTER_BY_NAME = new Map(Object.entries(LETTERS).filter(([k]) => k !== 'Ğ').map(([k, v]) => [v, k]));
@@ -300,12 +300,13 @@ function toLiveDeclaration(decl, options) {
     return walk(decl);
 }
 
-// Tek bir marka adı: sözlükteki okunuşla aynıysa asıl yazımı döner ("Mesi Fırgısın" -> "MASSEY FERGUSON").
+// Tek bir marka adı: sözlükteki okunuşla ya da asıl yazımla aynıysa asıl yazımı döner
+// ("Masey Ferguson" ve "Massey Ferguson" -> "MASSEY FERGUSON").
 function fromLiveName(value, compiled) {
     const v = String(value == null ? '' : value).trim();
     if (!v || !compiled) return v;
     const k = liveKey(v);
-    const hit = compiled.list.find(e => liveKey(e.say) === k);
+    const hit = compiled.list.find(e => liveKey(e.say) === k || liveKey(e.term) === k);
     return hit ? hit.term : v;
 }
 

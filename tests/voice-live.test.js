@@ -78,7 +78,7 @@ describe('Canlı görüşmede Türkçe okunuş', () => {
     const LEX = [{ term: 'NEW HOLLAND', say: 'Nyu Holland' }, { term: 'JOHN DEERE', say: 'Con Dir' }, { term: 'MF', say: 'Me Fe' }];
 
     it('model İngilizce yazımı hiç görmez: talimat ve araç açıklamalarında adlar Türkçe yazılır', () => {
-        const compiled = compileLexicon(LEX.concat([{ term: 'MASSEY FERGUSON', say: 'Mesi Fırgısın' }, { term: 'HP', say: 'beygir gücü' }]));
+        const compiled = compileLexicon(LEX.concat([{ term: 'MASSEY FERGUSON', say: 'Masey Ferguson' }, { term: 'HP', say: 'beygir gücü' }]));
         const aliases = new Map();
         const persona = 'Massey Ferguson ve New Holland bayilerine TD5.110 hakkında yardımcı ol.';
         const tool = { name: 'query_sales', description: 'Brands like New Holland. HP range.', parameters: { type: 'object', properties: {
@@ -88,7 +88,7 @@ describe('Canlı görüşmede Türkçe okunuş', () => {
         const s = live.buildLiveSetup({ model: 'm', lang: 'tr', queryTool: tool, persona, compiled, aliases });
         const sys = s.systemInstruction.parts[0].text;
         assert.doesNotMatch(sys, /Massey|MASSEY|New Holland|NEW HOLLAND|TD5/);
-        assert.match(sys, /Mesi Fırgısın ve Nyu Holland bayilerine te de 5 110/);
+        assert.match(sys, /Masey Ferguson ve Nyu Holland bayilerine te de 5 110/);
         assert.match(sys, /query_sales/, 'araç adları değişmez');
         assert.match(sys, /hp_min/, 'parametre adları değişmez');
         assert.match(sys, /Brand names, written the way you say them: .*Nyu Holland.*Con Dir/);
@@ -97,12 +97,12 @@ describe('Canlı görüşmede Türkçe okunuş', () => {
         assert.deepEqual(decl.parameters.properties.drive_type.enum, ['2WD', '4WD']);
         assert.ok(decl.parameters.properties.hp_min);
         assert.doesNotMatch(JSON.stringify(decl), /Massey|New Holland|TD5/);
-        assert.match(decl.parameters.properties.brands.description, /Mesi Fırgısın/);
+        assert.match(decl.parameters.properties.brands.description, /Masey Ferguson/);
         assert.equal(aliases.get('tede5110'), 'TD5.110', 'kodun asıl yazımı geri çevirmek için saklanır');
         // Türkçe dışında metne dokunulmaz
         const en = live.buildLiveSetup({ model: 'm', lang: 'en', queryTool: tool, persona, compiled }).systemInstruction.parts[0].text;
         assert.match(en, /Massey Ferguson/);
-        assert.doesNotMatch(en, /Mesi/);
+        assert.doesNotMatch(en, /Masey/);
         // Sözlük boş ya da bozuksa yalnız genel kural kalır
         assert.match(live.pronunciationGuide(null), /Turkish letter names/);
         assert.doesNotMatch(live.pronunciationGuide(null), /Brand names, written/);
@@ -111,19 +111,32 @@ describe('Canlı görüşmede Türkçe okunuş', () => {
 
     it('Türkçe yazım geri çevrilir: marka, model kodu ve serbest soru', () => {
         const T = require('../src/lib/tr-speech');
-        const compiled = compileLexicon(LEX.concat([{ term: 'MASSEY FERGUSON', say: 'Mesi Fırgısın' }, { term: 'FIAT', say: 'Fiyat' }]));
+        const compiled = compileLexicon(LEX.concat([{ term: 'MASSEY FERGUSON', say: 'Masey Ferguson' }, { term: 'FIAT', say: 'Fiyat' }]));
         const aliases = new Map();
         const out = T.toLiveText('MASSEY FERGUSON 30 adet; New Holland TD5.110 ve T6.180; 5050E; 4 adet; TÜİK 2025; hp_min', { compiled, aliases });
-        assert.equal(out, 'Mesi Fırgısın 30 adet; Nyu Holland te de 5 110 ve te 6 180; 5050 e; 4 adet; TÜİK 2025; hp_min');
-        assert.equal(T.fromLiveName('mesi fırgısın', compiled), 'MASSEY FERGUSON');
+        assert.equal(out, 'Masey Ferguson 30 adet; Nyu Holland te de 5 110 ve te 6 180; 5050 e; 4 adet; TÜİK 2025; hp_min');
+        assert.equal(T.fromLiveName('masey ferguson', compiled), 'MASSEY FERGUSON');
+        assert.equal(T.fromLiveName('Massey Ferguson', compiled), 'MASSEY FERGUSON', 'model asıl yazımı kullanırsa da tanınır');
         assert.equal(T.fromLiveName('Konya', compiled), 'Konya');
         assert.equal(T.fromLiveModel('te de 5 110', aliases), 'TD5.110');
         assert.equal(T.fromLiveModel('te 6 180', null), 'T6 180');
         assert.equal(T.fromLiveModel('ve 5', null), 've 5', 'gündelik sözcük kod sayılmaz');
         assert.equal(T.fromLiveModel('5050', null), '5050');
-        assert.equal(T.fromLiveText('Nyu Holland te de 5 110 fiyatı ne kadar? Mesi Fırgısın', { compiled, aliases }),
+        assert.equal(T.fromLiveText('Nyu Holland te de 5 110 fiyatı ne kadar? Masey Ferguson', { compiled, aliases }),
             'NEW HOLLAND TD5.110 fiyatı ne kadar? MASSEY FERGUSON');
         assert.equal(T.toLiveText('MASSEY FERGUSON', { lang: 'en', compiled }), 'MASSEY FERGUSON');
+    });
+
+    it('marka adları yazıldığı gibi Türkçe okunur, İngilizce söyleniş taklit edilmez', () => {
+        const guide = live.pronunciationGuide([{ term: 'MASSEY FERGUSON', say: 'Masey Ferguson' }]);
+        assert.match(guide, /exactly as it is written/);
+        assert.match(guide, /never imitate the English pronunciation/);
+        assert.match(guide, /Masey Ferguson/);
+        assert.doesNotMatch(guide, /Mesi|Fırgısın/);
+        const sql = fs.readFileSync(path.join(__dirname, '../database/migrations/018_ai_pronunciation_massey.sql'), 'utf8');
+        assert.match(sql, /SET say = 'Masey Ferguson'/);
+        assert.match(sql, /is_seed = true/, 'yalnız başlangıç kaydı');
+        assert.match(sql, /say = 'Mesi Fırgısın'/, 'panelden değiştirilmiş okunuşa dokunulmaz');
     });
 
     it('bekleme sözleri: kısa, Türkçe, iki türde', () => {
@@ -177,7 +190,7 @@ describe('Canlı görüşme rotaları (sahte jeton, DB gerektirmez)', () => {
         salesQuery: { run: async (args, latest) => { salesCalls.push({ args, latest }); return { text: 'MASSEY FERGUSON TD5.110 30 adet.' }; } },
         speakGemini: async (o, text) => { ttsCalls.push({ voice: o.voice, text }); if (ttsFail) throw new Error('tts yok'); return { audio: Buffer.from('RIFF' + text), mime: 'audio/wav' }; },
         aiSettingsStore: { getRuntime: async () => runtime, getAdminView: async () => ({}), validatePatch: () => ({ patch: {} }), save: async () => [] },
-        pronunciationStore: { compiled: async () => require('../src/lib/tr-speech').compileLexicon([{ term: 'NEW HOLLAND', say: 'Nyu Holland' }, { term: 'MASSEY FERGUSON', say: 'Mesi Fırgısın' }]) },
+        pronunciationStore: { compiled: async () => require('../src/lib/tr-speech').compileLexicon([{ term: 'NEW HOLLAND', say: 'Nyu Holland' }, { term: 'MASSEY FERGUSON', say: 'Masey Ferguson' }]) },
         createLiveToken: (key, model) => tokenImpl(key, model),
         env: {}
     });
@@ -275,9 +288,9 @@ describe('Canlı görüşme rotaları (sahte jeton, DB gerektirmez)', () => {
         runtime = base();
         const before = latestCalls;
         const r = await call('POST /api/voice/live/tool', { user: { id: 12 }, body: { name: 'query_sales', lang: 'tr',
-            args: { brands: ['Mesi Fırgısın', 'Nyu Holland'], model: 'te de 5 110', hp_min: 90, hp_max: 110 } } });
+            args: { brands: ['Masey Ferguson', 'Nyu Holland'], model: 'te de 5 110', hp_min: 90, hp_max: 110 } } });
         assert.equal(r.statusCode, 200);
-        assert.equal(r.body.result, 'Mesi Fırgısın te de 5 110 30 adet.');
+        assert.equal(r.body.result, 'Masey Ferguson te de 5 110 30 adet.');
         assert.ok(Number.isFinite(r.body.elapsed_ms));
         const last = salesCalls[salesCalls.length - 1];
         assert.deepEqual(last.args.brands, ['MASSEY FERGUSON', 'NEW HOLLAND']);
