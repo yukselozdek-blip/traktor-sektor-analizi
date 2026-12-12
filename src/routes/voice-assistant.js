@@ -41,6 +41,8 @@ const QUERY_TOOL = {
 const providers = require('../lib/ai-providers');
 const { toSpeechText, buildSystemPrompt, splitSpeechChunks, LANGS } = require('../lib/voice-text');
 const live = require('../lib/voice-live');
+const salesLib = require('../lib/sales-query');
+const SALES_TOOL = salesLib.SALES_TOOL;
 
 const MAX_TEXT_CHARS = 600;
 const MAX_AUDIO_B64 = 900 * 1024; // ~650 KB ses (yaklaşık 1 dakika)
@@ -73,6 +75,19 @@ module.exports = function registerVoiceAssistant(app, ctx) {
     const sttEngine = cfg => (!cfg || !cfg.configured) ? null
         : (cfg.sttMode === 'openai' ? 'openai' : (cfg.geminiTts && cfg.geminiTts.key ? 'gemini' : null));
     const lexicon = ctx.pronunciationStore || createPronunciationStore(pool);
+    const salesQuery = ctx.salesQuery || salesLib.createSalesQuery(pool);
+
+    // Yapılandırılmış satış sorgusu (beygir aralığı, marka, il, dönem…): kesin rakam ya da açık "veri yok".
+    // Veritabanı hatasında model sessiz kalmasın diye söylenebilir bir cümle döner.
+    async function runSalesTool(args, latest) {
+        try {
+            const r = await salesQuery.run(args || {}, latest);
+            return String((r && r.text) || 'Veri bulunamadı.').slice(0, 6000);
+        } catch (err) {
+            console.error('voice sales query error:', err && err.message);
+            return 'Satış verisi sorgusu şu an çalışmadı; rakam veremiyorum. Kullanıcıya bunu açıkça söyle ve biraz sonra yeniden sormasını öner.';
+        }
+    }
 
     // Okunacak metin: Türkçede sayılar/birimler/kısaltmalar yazıya, marka ve model adları sözlükteki okunuşa çevrilir.
     // Hangi ses kullanılırsa kullanılsın (tarayıcı, OpenAI, MiniMax, Gemini) aynı metin okunur.
@@ -229,7 +244,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 } else {
                     let latest = null;
                     try { latest = await getLatestSalesPeriod(); } catch (_) { latest = null; }
-                    const tools = [Object.assign({}, QUERY_TOOL, {
+                    const tools = [Object.assign({}, SALES_TOOL, { run: args => runSalesTool(args, latest) }), Object.assign({}, QUERY_TOOL, {
                         run: async args => {
                             const q = String(args.question || '').replace(/\s+/g, ' ').trim().slice(0, 500);
                             if (!q) return 'Soru boş.';
@@ -249,7 +264,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                     if (!answer) throw new providers.ProviderError(502, 'boş yanıt (düşünce etiketleri çıkarıldıktan sonra konuşulacak metin kalmadı)');
                     model = result.model || cfg.model;
                     usage = result.usage || usage;
-                    used = { app_data: result.toolsUsed.has('query_app_data'), web: result.toolsUsed.has('web_search') };
+                    used = { app_data: result.toolsUsed.has('query_app_data') || result.toolsUsed.has(SALES_TOOL.name), web: result.toolsUsed.has('web_search') };
                 }
 
                 await recordAiUsage(uid, 'voice_assistant', String(model).slice(0, 80), usage.input, usage.output, req);
@@ -298,6 +313,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 model, lang, latest, persona: cfg.persona, voice: cfg.geminiTts.voice,
                 webSearch: cfg.webSearch, queryTool: QUERY_TOOL, resumeHandle
             });
+            salesLib.addToLiveSetup(setup, SALES_TOOL);
             const tok = await createLiveToken(cfg.geminiTts.key, model);
             if (!resumeHandle) await recordAiUsage(uid, 'voice_assistant', String(model).slice(0, 80), 0, 0, req);
             res.json({
@@ -318,6 +334,14 @@ module.exports = function registerVoiceAssistant(app, ctx) {
         const uid = req.user.id;
         try {
             const b = req.body || {};
+            if (b.name === SALES_TOOL.name) {
+                let latest = null;
+                try { latest = await getLatestSalesPeriod(); } catch (_) { latest = null; }
+                const args = b.args && typeof b.args === 'object' && !Array.isArray(b.args) ? b.args : {};
+                const result = await runSalesTool(args, latest);
+                await recordAiUsage(uid, 'voice_assistant', 'live-data', 0, 0, req);
+                return res.json({ ok: true, result });
+            }
             if (b.name !== QUERY_TOOL.name) return res.status(400).json({ ok: false, error: 'Bilinmeyen araç' });
             const q = String((b.args && b.args.question) || '').replace(/\s+/g, ' ').trim().slice(0, 500);
             if (!q) return res.json({ ok: true, result: 'Soru boş.' });
