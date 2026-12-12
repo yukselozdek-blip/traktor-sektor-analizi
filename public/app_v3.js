@@ -529,13 +529,28 @@ function isPhoneViewport() {
     return window.MobileKit ? window.MobileKit.isPhone(window) : window.innerWidth < 768;
 }
 
-// Telefonda (ve ana ekrana eklenmiş uygulamada) açılış sayfası sesli asistan: ortada yalnız konuşma küresi.
+// Açılış sayfası her cihazda sesli asistan: ortada yalnız konuşma küresi (ChatGPT'nin sesli görüşmesi gibi).
 function getInitialPage() {
-    if (isPhoneViewport()) return 'voice';
+    return 'voice';
+}
+// Uygulamanın asıl ana sayfası: telefonda kısa özet, masaüstünde Marka Merkezi (yöneticide genel pano).
+// Küredeki menü düğmesi ve sesli asistan paketi olmayanlar buraya gider.
+function getHomePage() {
+    if (isPhoneViewport()) return 'mobile';
     if (activeBrandContext?.id || activeBrandContext?.slug) {
         return 'brand-hub';
     }
     return currentUser?.role === 'admin' ? 'dashboard' : 'brand-hub';
+}
+// Uygulama açılırken: adreste bir ana sayfa (ya da hiçbir sayfa) varsa küre açılır; başka bir sayfanın adresiyle
+// (ör. yer imi, yenileme, ödeme dönüşü) gelindiyse o sayfa açılır. Böylece eski sekmede kalan #/brand-hub
+// adresi küreyi atlatmaz.
+const LANDING_PAGES = ['brand-hub', 'dashboard', 'mobile'];
+let voiceLanding = false;
+function getStartupPage() {
+    const routed = getRoutePageFromLocation();
+    if (!routed || LANDING_PAGES.includes(routed)) { voiceLanding = true; return getInitialPage(); }
+    return routed;
 }
 
 async function requestAiAnalysis(type, context, panelId) {
@@ -615,7 +630,7 @@ async function init() {
     }
 
     updateUserUI();
-    navigateTo(getRoutePageFromLocation() || getInitialPage(), { history: 'replace' });
+    navigateTo(getStartupPage(), { history: 'replace' });
     window.addEventListener('popstate', handleRouteChange);
 
     bindSidebarInteractions();
@@ -881,11 +896,11 @@ function handleRouteChange() {
 
 function navigateTo(page, opts = {}) {
     page = normalizeReportPage(page);
-    if (ADMIN_ONLY_PAGES.includes(page) && currentUser?.role !== 'admin') page = getInitialPage();
+    if (ADMIN_ONLY_PAGES.includes(page) && currentUser?.role !== 'admin') page = getHomePage();
     syncRouteHash(page, opts.history || 'push');
     const previousPage = currentPage;
     if (previousPage === 'map' && page !== 'map') teardownTurkeyMapWorkspace();
-    if (previousPage === 'voice' && page !== 'voice') voiceTeardown();
+    if (previousPage === 'voice' && page !== 'voice') { voiceTeardown(); voiceLanding = false; }
     currentPage = page;
     clearDeployStatusPoll();
     closeSidebar({ lockHover: true });
@@ -901,6 +916,7 @@ function navigateTo(page, opts = {}) {
     document.body.classList.toggle('is-brand-hub', page === 'brand-hub');
     // Telefonda sesli sohbet tam ekran açılır; özet ekranı kendi düzenini kullanır.
     document.body.classList.toggle('is-voice-page', page === 'voice');
+    if (page !== 'voice') document.body.classList.remove('is-voice-call');
     document.body.classList.toggle('is-mobile-home', page === 'mobile');
 
     const pageContent = document.getElementById('pageContent');
@@ -1041,8 +1057,8 @@ function navigateTo(page, opts = {}) {
     if (requiredKeys && requiredKeys.length > 0) {
         ensureFeatureAccess(requiredKeys, page).then(check => {
             if (!check.allowed) {
-                // Telefonda sesli asistan paketi olmayan kullanıcı açılışta özet ekranına gider.
-                if (page === 'voice' && isPhoneViewport()) { navigateTo('mobile', { history: 'replace' }); return; }
+                // Sesli asistan paketi olmayan kullanıcı açılışta küre yerine ana sayfaya gider.
+                if (page === 'voice' && (voiceLanding || isPhoneViewport())) { voiceLanding = false; navigateTo(getHomePage(), { history: 'replace' }); return; }
                 const pageLabel = (titles[page] && titles[page][0]) || page;
                 pageContent.innerHTML = renderPaywallOverlay(requiredKeys, pageLabel);
                 return;
@@ -12300,14 +12316,16 @@ function voiceErr(code) {
 // Telefonda (mikrofon kullanılabildiğinde) yazı alanı ve mesaj listesi yerine ortada tek bir konuşma düğmesi (küre) çıkar.
 // Küre dinlerken, düşünürken ve konuşurken farklı canlanır; cevap her zaman sesli okunur ve okuma bitince
 // yeniden dinlemeye geçilir: gerçek bir görüşme gibi. Masaüstü görünümü değişmez.
+// Sesli Asistan sayfası (açılış) her cihazda görüşme görünümündedir; üst çubuktaki panel yalnızca telefonda.
 function voiceCallMode() {
+    if (voiceState.ui === 'voice') return true;
     const k = voiceKit();
     return !!(k && k.isPhone(window));
 }
 function voiceCallMarkup(p) {
     // Açılış sayfasında (voice) "Bitir" yerine uygulamanın geri kalanına götüren küçük bir düğme var.
     const menu = p === 'voice'
-        ? `<button type="button" class="voice-call__menu" id="${p}Menu" aria-label="Özet ve menü" title="Özet ve menü"><i class="fas fa-grip" aria-hidden="true"></i></button>`
+        ? `<button type="button" class="voice-call__menu" id="${p}Menu" aria-label="Uygulamaya geç" title="Uygulamaya geç"><i class="fas fa-grip" aria-hidden="true"></i></button>`
         : '';
     return `<div class="voice-call">${menu}
         <div class="voice-call__top">
@@ -12332,9 +12350,11 @@ function voiceCallMarkup(p) {
 function voiceApplyCallMode() {
     const root = voiceEl('Root');
     if (!root) return;
-    const on = voiceCallMode() && voiceMicAvailable() && !root.hasAttribute('data-locked');
+    // Sayfada küre mikrofon olmasa da görünür (dokununca nedenini söyler); panelde mikrofon şart.
+    const on = voiceCallMode() && (voiceState.ui === 'voice' || voiceMicAvailable()) && !root.hasAttribute('data-locked');
     voiceState.call = on;
     root.classList.toggle('is-call', on);
+    if (voiceState.ui === 'voice') document.body.classList.toggle('is-voice-call', on);
     if (on) { voiceKeepAwake(true); voiceCaptionFromHistory(); }
 }
 function voiceSetCaption(text, who) {
@@ -12856,7 +12876,8 @@ async function voiceListenServer() {
         voiceSetPhase('idle', voiceState.autoListen ? undefined : voiceErr(k ? k.mediaErrorCode(err) : 'not-allowed'));
         return;
     }
-    const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+    // Ogg önce: hem OpenAI hem Gemini tanır (Firefox kaydeder); Chrome webm'e düşer.
+    const types = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
     const mime = types.find(t => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
     const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
     voiceState.recorder = recorder;
@@ -12890,10 +12911,40 @@ async function voiceListenServer() {
         }
     };
     recorder.start();
-    voiceSetPhase('listening', voiceState.call ? 'Dinliyorum · bitince dokunun' : 'Dinliyorum… Bitirince tekrar dokunun');
+    voiceWatchSilence(stream, recorder);
+    voiceSetPhase('listening', voiceState.call ? 'Dinliyorum' : 'Dinliyorum… Bitirince tekrar dokunun');
     voiceSetCaption('', 'user');
     voiceBuzz();
     voiceState.recTimer = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 30000);
+}
+
+// Sunucuya kayıtta (ör. Firefox) konuşma bitince kendiliğinden durur: ses düştükten ~1,3 sn sonra gönderilir.
+// Hiç konuşulmazsa 8 sn sonra sessizce bırakır. Kürenin kıpırdaması da mikrofon düzeyinden gelir.
+function voiceWatchSilence(stream, recorder) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    let ctx, an;
+    try {
+        ctx = new AC();
+        an = ctx.createAnalyser();
+        an.fftSize = 1024;
+        ctx.createMediaStreamSource(stream).connect(an);
+    } catch (_) { try { ctx && ctx.close(); } catch (__) { /* yok say */ } return; }
+    const buf = new Uint8Array(an.fftSize);
+    const t0 = Date.now();
+    let heard = false, lastLoud = t0, floor = 0.01;
+    const iv = setInterval(() => {
+        if (recorder.state !== 'recording') { clearInterval(iv); try { ctx.close(); } catch (_) { /* yok say */ } return; }
+        an.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) { const x = (buf[i] - 128) / 128; sum += x * x; }
+        const rms = Math.sqrt(sum / buf.length);
+        const now = Date.now();
+        if (now - t0 < 400) { floor = Math.max(floor, rms); return; } // ortam gürültüsünü öğren
+        if (rms > Math.max(0.03, floor * 2.2)) { heard = true; lastLoud = now; voiceBump(Math.min(0.7, rms * 6)); }
+        if (heard && now - lastLoud > 1300) recorder.stop();
+        else if (!heard && now - t0 > 8000) { voiceState.cancelListen = true; recorder.stop(); }
+    }, 100);
 }
 
 function voiceMicClick() {
@@ -12959,10 +13010,10 @@ async function loadVoicePage() {
     document.getElementById('voiceClear').addEventListener('click', voiceClear);
     document.getElementById('voiceMic').addEventListener('click', voiceMicClick);
     document.getElementById('voiceStop').addEventListener('click', voiceStopSpeaking);
-    document.getElementById('voiceBack').addEventListener('click', () => navigateTo('mobile'));
+    document.getElementById('voiceBack').addEventListener('click', () => navigateTo(getHomePage()));
     document.getElementById('voiceOrb').addEventListener('click', voiceMicClick);
-    document.getElementById('voiceEnd').addEventListener('click', () => navigateTo('mobile'));
-    document.getElementById('voiceMenu').addEventListener('click', () => { voiceTeardown(); navigateTo('mobile'); });
+    document.getElementById('voiceEnd').addEventListener('click', () => navigateTo(getHomePage()));
+    document.getElementById('voiceMenu').addEventListener('click', () => { voiceTeardown(); navigateTo(getHomePage()); });
     document.getElementById('voiceSpeakOn').addEventListener('change', e => { voiceState.speakOn = e.target.checked; if (!e.target.checked) voiceStopSpeaking(); });
     document.getElementById('voiceHandsFree').addEventListener('change', e => { voiceState.handsFree = e.target.checked; });
     document.getElementById('voiceStream').addEventListener('click', e => {

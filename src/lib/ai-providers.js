@@ -439,4 +439,25 @@ async function speakGemini(opts, text, fetchImpl = fetch) {
     return { audio, mime: 'audio/wav', characters: clean.length };
 }
 
-module.exports = { runChat, geminiThinkingConfig, transcribe, speak, speakMinimax, speakGemini, pcmToWav, geminiStyle, ProviderError, isNewClaude, stripThink };
+// ---------------- Konuşma tanıma (Gemini) ----------------
+// Tarayıcıda konuşma tanıma yoksa (ör. Firefox) kayıt sunucuya gelir; OpenAI anahtarı yoksa Gemini yazıya çevirir.
+// Hızlı ve ucuz olsun diye düşünmesi kapalı flash modeli kullanılır.
+const GEMINI_STT_MODEL = 'gemini-2.5-flash';
+const STT_LANG_NAME = { tr: 'Turkish', en: 'English', zh: 'Chinese' };
+async function transcribeGemini(opts, audio, mime, lang, fetchImpl = fetch) {
+    if (!audio || !audio.length) throw new ProviderError(400, 'ses kaydı boş');
+    const langName = STT_LANG_NAME[lang] || 'Turkish';
+    const data = await postJson(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_STT_MODEL}:generateContent`,
+        { 'x-goog-api-key': opts.key }, {
+            contents: [{ role: 'user', parts: [
+                { inline_data: { mime_type: String(mime || 'audio/webm').split(';')[0], data: Buffer.from(audio).toString('base64') } },
+                { text: `Transcribe this recording exactly as spoken. The speaker most likely speaks ${langName}. Return only the transcript text with normal punctuation, nothing else. If there is no intelligible speech, return nothing.` }
+            ] }],
+            generationConfig: { temperature: 0, maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } }
+        }, fetchImpl, opts.key, GEMINI_CALL_TIMEOUT_MS);
+    const cand = data && Array.isArray(data.candidates) ? data.candidates[0] : null;
+    const parts = cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+    return parts.filter(p => p && typeof p.text === 'string' && !p.thought).map(p => p.text).join('').trim();
+}
+
+module.exports = { runChat, geminiThinkingConfig, transcribe, transcribeGemini, speak, speakMinimax, speakGemini, pcmToWav, geminiStyle, ProviderError, isNewClaude, stripThink };
