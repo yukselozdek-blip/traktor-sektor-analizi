@@ -2,7 +2,14 @@
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#060b16">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/img/app/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <meta name="apple-mobile-web-app-title" content="Traktör Analiz">
     <title>Traktör Sektör Analizi - Dashboard</title>
     <link href="/vendor/fonts/fonts.css" rel="stylesheet">
     <link rel="stylesheet" href="/vendor/fontawesome/css/all.min.css">
@@ -14,7 +21,7 @@
     <script src="/vendor/leaflet/leaflet.js"></script>
     <script src="/vendor/purify.min.js"></script>
     <script src="/vendor/qrcode.js"></script>
-    <link rel="stylesheet" href="style.css?v=6.8-voicedock">
+    <link rel="stylesheet" href="style.css?v=6.9-mobile">
     <link rel="stylesheet" href="billing.css?v=1.3">
     <link rel="stylesheet" href="media-watch.css?v=1.0">
 </head>
@@ -36,6 +43,9 @@
         </div>
 
         <div class="sidebar-menu">
+            <a class="menu-item menu-item--mobile-only" data-page="mobile" data-on-click="navigateTo('mobile')" title="Özet">
+                <i class="fas fa-mobile-screen"></i><span>Özet</span>
+            </a>
             <a class="menu-item" data-page="brand-hub" data-on-click="navigateTo('brand-hub')" title="Marka Merkezi">
                 <i class="fas fa-bolt"></i><span>Marka Merkezi</span>
             </a>
@@ -185,7 +195,7 @@
                     <option value="2020">2020</option>
                     <option value="2026">2026</option>
                 </select>
-                <button type="button" class="btn-icon voice-dock-btn" id="voiceDockBtn" title="Sesli Asistan" aria-label="Sesli asistanla konuş" aria-haspopup="dialog" aria-expanded="false" data-phase="idle">
+                <button type="button" class="btn-icon voice-dock-btn" id="voiceDockBtn" data-voice-open data-voice-dock-btn title="Sesli Asistan" aria-label="Sesli asistanla konuş" aria-haspopup="dialog" aria-expanded="false" data-phase="idle">
                     <i class="fas fa-microphone" aria-hidden="true"></i>
                 </button>
                 <button class="btn-icon" data-on-click="loadNotifications()" title="Bildirimler">
@@ -211,6 +221,19 @@
         </div>
     </main>
 
+    <!-- Telefon: alt sekme çubuğu (yalnızca dar ekranda görünür) -->
+    <nav class="mobile-tabbar" id="mobileTabbar" aria-label="Hızlı erişim">
+        <button type="button" class="mobile-tabbar__item" data-m-tab="mobile" data-on-click="navigateTo('mobile')">
+            <i class="fas fa-gauge-high" aria-hidden="true"></i><span>Özet</span>
+        </button>
+        <button type="button" class="mobile-tabbar__item mobile-tabbar__talk" data-voice-open data-voice-dock-btn data-phase="idle" aria-haspopup="dialog" aria-expanded="false" aria-label="Konuşarak sor">
+            <i class="fas fa-microphone" aria-hidden="true"></i><span>Konuş</span>
+        </button>
+        <button type="button" class="mobile-tabbar__item" data-sidebar-toggle data-on-click="toggleSidebar(event)">
+            <i class="fas fa-bars" aria-hidden="true"></i><span>Menü</span>
+        </button>
+    </nav>
+
     <!-- Notification Panel -->
     <div class="notification-panel" id="notifPanel" style="display:none">
         <div class="notif-header">
@@ -220,10 +243,11 @@
         <div class="notif-list" id="notifList"></div>
     </div>
 
-    <script src="api_v3.js?v=6.1-session"></script>
+    <script src="mobile.js?v=1.0"></script>
+    <script src="api_v3.js?v=6.2-mobile"></script>
     <script src="brand_experience.js?v=1.1"></script>
-    <script src="report_registry.js?v=1.4"></script>
-    <script src="app_v3.js?v=6.9-voicetr"></script>
+    <script src="report_registry.js?v=1.5"></script>
+    <script src="app_v3.js?v=7.0-mobile"></script>
     <script src="/a11y.js?v=1.5"></script>
 </body>
 </html>

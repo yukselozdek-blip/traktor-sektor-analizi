@@ -524,7 +524,13 @@ function syncActiveBrandContextById(brandId, options = {}) {
     return brand;
 }
 
+// Telefon genişliğinde açılış: kısa özet ekranı (sesli soru bir dokunuşta).
+function isPhoneViewport() {
+    return window.MobileKit ? window.MobileKit.isPhone(window) : window.innerWidth < 768;
+}
+
 function getInitialPage() {
+    if (isPhoneViewport()) return 'mobile';
     if (activeBrandContext?.id || activeBrandContext?.slug) {
         return 'brand-hub';
     }
@@ -754,6 +760,7 @@ function getReportLoaders() {
         'ai-insights': loadAIInsightsPage,
         chatbot: loadChatbotPage,
         voice: loadVoicePage,
+        mobile: loadMobileHomePage,
         governance: loadGovernancePage,
         subscription: loadSubscriptionPage,
         tarmakbir: loadTarmakBirPage,
@@ -798,6 +805,7 @@ function getPageLoaders() {
         'ai-insights': loadAIInsightsPage,
         chatbot: loadChatbotPage,
         voice: loadVoicePage,
+        mobile: loadMobileHomePage,
         governance: loadGovernancePage,
         subscription: loadSubscriptionPage,
         tarmakbir: loadTarmakBirPage,
@@ -882,9 +890,17 @@ function navigateTo(page, opts = {}) {
     closeSidebar({ lockHover: true });
     document.querySelectorAll('.menu-item').forEach(el => el.classList.remove('active'));
     document.querySelector(`.menu-item[data-page="${page}"]`)?.classList.add('active');
+    document.querySelectorAll('.mobile-tabbar [data-m-tab]').forEach(el => {
+        const on = el.getAttribute('data-m-tab') === page;
+        el.classList.toggle('is-active', on);
+        if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current');
+    });
 
     // Marka Merkezi'nde global top-bar gizlensin (banner kendi başına header rolü oynar)
     document.body.classList.toggle('is-brand-hub', page === 'brand-hub');
+    // Telefonda sesli sohbet tam ekran açılır; özet ekranı kendi düzenini kullanır.
+    document.body.classList.toggle('is-voice-page', page === 'voice');
+    document.body.classList.toggle('is-mobile-home', page === 'mobile');
 
     const pageContent = document.getElementById('pageContent');
     pageContent.innerHTML = '<div class="loading-screen"><div class="spinner"></div><p>Yükleniyor...</p></div>';
@@ -931,6 +947,7 @@ function navigateTo(page, opts = {}) {
         'ai-insights': ['AI Öngörüler', 'Yönetici savaş odası, rakip baskısı ve gelecek sinyalleri'],
         chatbot: ['AI Asistan', 'Sektör hakkında doğal dilde soru sorun'],
         voice: ['Sesli Asistan', 'Konuşarak sorun, sesli cevap alın'],
+        mobile: ['Özet', 'En önemli rakamlar tek bakışta'],
         governance: ['Yönetişim', 'Güvenlik, kullanım ve sistem sağlığı özeti'],
         subscription: ['Abonelik', 'Plan ve Ödeme Yönetimi'],
         tarmakbir: ['TarmakBir', 'Model Yılı Bazlı Aylık Satış Analizi'],
@@ -970,7 +987,7 @@ function navigateTo(page, opts = {}) {
     }
 
     // Model yılı bilgi notu - analitik sayfalarda göster
-    const noNotePages = ['brand-hub', 'settings', 'subscription', 'media-watch', 'ai-insights', 'chatbot', 'voice', 'governance', 'weather', 'province', 'models', 'model-intel', 'model-images-admin', 'hp-segment', 'tarmakbir', 'tarmakbir2'];
+    const noNotePages = ['brand-hub', 'settings', 'subscription', 'media-watch', 'ai-insights', 'chatbot', 'voice', 'mobile', 'governance', 'weather', 'province', 'models', 'model-intel', 'model-images-admin', 'hp-segment', 'tarmakbir', 'tarmakbir2'];
     const noteEl = document.getElementById('modelYearNote');
     if (noteEl) {
         if (noNotePages.includes(page)) {
@@ -5205,6 +5222,7 @@ function buildBrandStageHtml(brand, options = {}) {
                 ? `<div class="bh-mc-page-title">${dashboardSafe(heroTitle)}</div>`
                 : `<div class="bh-mc-quick">${quickLinksHtml}</div>`}
             <div class="bh-mc-actions">
+                <button type="button" class="bh-mc-voice" data-voice-open data-voice-dock-btn data-phase="idle" aria-haspopup="dialog" aria-expanded="${voiceDockIsOpen() ? 'true' : 'false'}" aria-label="Sesli asistanla konuş" title="Sesli Asistan"><i class="fas fa-microphone" aria-hidden="true"></i></button>
                 ${periodChip}
                 ${brandSelector}
                 ${adminLinkHtml}
@@ -5270,6 +5288,7 @@ const PAGE_HERO_TITLES = {
     'ai-insights': 'AI Öngörüler',
     chatbot: 'AI Asistan',
     voice: 'Sesli Asistan',
+    mobile: 'Özet',
     governance: 'Yönetişim',
     subscription: 'Abonelik',
     tarmakbir: 'TarmakBir Komuta Merkezi',
@@ -12240,7 +12259,9 @@ async function loadChatbotPage() {
 // mikrofonla açılan küçük panel ('voiceDock…'). voiceState.ui hangisinin etkin olduğunu tutar.
 const voiceState = {
     cfg: null, messages: [], busy: false, phase: 'idle', speakOn: true, handsFree: false, ui: 'voice',
-    rec: null, recorder: null, chunks: [], recTimer: null, audio: null, audioUrl: null, gen: 0
+    rec: null, recorder: null, chunks: [], recTimer: null, audio: null, audioUrl: null, gen: 0,
+    // Telefon: tek ses öğesi (iOS'ta dokunuşla kilidi açılır), dinlemeyi iptal bayrağı, oturum içi geçmiş anahtarı
+    player: null, silentUrl: null, unlocked: false, audioDone: null, speakBlocked: false, cancelListen: false, historyKey: ''
 };
 function voiceEl(name) { return document.getElementById(voiceState.ui + name); }
 // Etkin görünüm ekranda mı? (Panel kapatıldıysa gelen cevap sesli okunmaz, mikrofon yeniden açılmaz.)
@@ -12263,13 +12284,74 @@ function voiceMicAvailable() {
     if (voiceSpeechRecognition()) return true;
     return voiceState.cfg?.stt === 'server' && voiceCanRecord();
 }
+const voiceKit = () => window.MobileKit || null;
+// Sade Türkçe uyarı metni (public/mobile.js); iPhone için izin yolunu ayrıca anlatır.
+function voiceErr(code) {
+    const k = voiceKit();
+    return k ? k.voiceErrorText(code, { ios: k.isIOS(navigator) }) : 'Bir sorun oluştu. Tekrar deneyin.';
+}
+
+// ---- Oturum içi sohbet geçmişi (sekme kapanınca silinir; çıkışta temizlenir) ----
+function voiceHistoryKey() { return 'voice_history_v1:' + (currentUser?.id || 'anon'); }
+function voiceLoadHistory() {
+    const key = voiceHistoryKey();
+    if (voiceState.historyKey === key) return;
+    voiceState.historyKey = key;
+    if (voiceState.messages.length) return;
+    try {
+        const k = voiceKit();
+        if (k) voiceState.messages = k.parseHistory(sessionStorage.getItem(key));
+    } catch (_) { /* depolama kapalı olabilir */ }
+}
+function voiceSaveHistory() {
+    try {
+        const k = voiceKit();
+        if (k) sessionStorage.setItem(voiceHistoryKey(), k.serializeHistory(voiceState.messages));
+    } catch (_) { /* depolama kapalı veya dolu olabilir */ }
+}
+
+// ---- Telefonda ses çalma ----
+// iOS Safari ve bazı Android tarayıcıları sesi yalnızca dokunuşla başlatılmış öğede çalar. Tek bir ses öğesi
+// kullanılır; ilk dokunuşta sessiz bir WAV çalınıp durdurularak kilidi açılır (tarayıcı sesi için de boş cümle).
+function voiceGetPlayer() {
+    if (!voiceState.player) {
+        const a = new Audio();
+        a.setAttribute('playsinline', '');
+        a.preload = 'auto';
+        voiceState.player = a;
+    }
+    return voiceState.player;
+}
+function voiceUnlockAudio() {
+    if (voiceState.unlocked) return;
+    voiceState.unlocked = true;
+    try {
+        const k = voiceKit();
+        if (k && !voiceState.silentUrl) voiceState.silentUrl = URL.createObjectURL(new Blob([k.silentWavBytes()], { type: 'audio/wav' }));
+        if (voiceState.silentUrl) {
+            const a = voiceGetPlayer();
+            a.src = voiceState.silentUrl;
+            const p = a.play();
+            if (p && typeof p.then === 'function') p.then(() => { if (!voiceState.audio) a.pause(); }, () => { voiceState.unlocked = false; });
+        }
+    } catch (_) { voiceState.unlocked = false; }
+    try {
+        if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+            const u = new SpeechSynthesisUtterance(' ');
+            u.volume = 0;
+            window.speechSynthesis.speak(u);
+        }
+    } catch (_) { /* yok say */ }
+}
 
 function voiceSetPhase(phase, text) {
     voiceState.phase = phase;
     const root = voiceEl('Root');
     if (root) root.setAttribute('data-phase', phase);
-    const dockBtn = document.getElementById('voiceDockBtn');
-    if (dockBtn) dockBtn.setAttribute('data-phase', voiceState.ui === 'voiceDock' || currentPage === 'voice' ? phase : 'idle');
+    const btnPhase = voiceState.ui === 'voiceDock' || currentPage === 'voice' ? phase : 'idle';
+    document.querySelectorAll('[data-voice-dock-btn]').forEach(b => b.setAttribute('data-phase', btnPhase));
+    const stop = voiceEl('Stop');
+    if (stop) stop.hidden = phase !== 'speaking';
     const st = voiceEl('Status');
     const labels = {
         idle: voiceMicAvailable() ? 'Konuşmak için mikrofona dokunun' : 'Sorunuzu aşağıya yazın',
@@ -12323,6 +12405,7 @@ function voiceStopSpeaking() {
     voiceState.gen++;
     try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) { /* yok say */ }
     if (voiceState.audio) { try { voiceState.audio.pause(); } catch (_) { /* yok say */ } voiceState.audio = null; }
+    if (voiceState.audioDone) { const done = voiceState.audioDone; voiceState.audioDone = null; done('stopped'); }
     if (voiceState.audioUrl) { URL.revokeObjectURL(voiceState.audioUrl); voiceState.audioUrl = null; }
     if (voiceState.phase === 'speaking') voiceSetPhase('idle');
 }
@@ -12342,16 +12425,28 @@ function voiceSpeakBrowser(text, gen) {
         // Uzun metinler bazı tarayıcılarda yarıda kesildiği için cümle cümle sıraya alınır.
         const parts = String(text).match(/[^.!?。！？\n]+[.!?。！？]*/g) || [String(text)];
         let left = parts.length;
+        let started = false;
+        let settled = false;
+        const finish = value => { if (!settled) { settled = true; resolve(value); } };
         parts.forEach(p => {
             const u = new SpeechSynthesisUtterance(p.trim());
             u.lang = locale;
             if (voice) u.voice = voice;
             u.rate = 1.02;
-            const done = () => { if (--left <= 0) resolve(gen === voiceState.gen); };
+            const done = () => { if (--left <= 0) finish(gen === voiceState.gen); };
+            u.onstart = () => { started = true; };
             u.onend = done;
             u.onerror = done;
             window.speechSynthesis.speak(u);
         });
+        // Telefon sesi engellediyse hiçbir olay gelmez; ekran "okunuyor"da takılı kalmasın.
+        setTimeout(() => {
+            if (started || settled || gen !== voiceState.gen) return;
+            if (window.speechSynthesis.speaking) return; // onstart olayı gelmeyen tarayıcılar: okuma sürüyorsa dokunma
+            try { window.speechSynthesis.cancel(); } catch (_) { /* yok say */ }
+            voiceState.speakBlocked = true;
+            finish(false);
+        }, 6000);
     });
 }
 
@@ -12365,14 +12460,22 @@ async function voiceSpeakServer(answerId, gen) {
     const blob = await res.blob();
     if (gen !== voiceState.gen) return false;
     voiceState.audioUrl = URL.createObjectURL(blob);
-    const audio = new Audio(voiceState.audioUrl);
+    const audio = voiceGetPlayer();
     voiceState.audio = audio;
-    await new Promise(resolve => {
-        audio.onended = resolve;
-        audio.onerror = resolve;
-        audio.play().catch(resolve);
+    audio.src = voiceState.audioUrl;
+    const outcome = await new Promise(resolve => {
+        voiceState.audioDone = resolve;
+        audio.onended = () => resolve('ended');
+        audio.onerror = () => resolve('error');
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') p.catch(err => resolve(err && err.name === 'NotAllowedError' ? 'blocked' : 'error'));
     });
-    return gen === voiceState.gen;
+    audio.onended = null;
+    audio.onerror = null;
+    if (voiceState.audioDone) voiceState.audioDone = null;
+    if (outcome === 'blocked') { const e = new Error('autoplay'); e.code = 'autoplay'; throw e; }
+    if (outcome === 'error' && gen === voiceState.gen) throw new Error('play');
+    return outcome === 'ended' && gen === voiceState.gen;
 }
 
 async function voiceSpeak(m) {
@@ -12381,27 +12484,34 @@ async function voiceSpeak(m) {
     const gen = voiceState.gen;
     voiceSetPhase('speaking');
     let finished = false;
+    let blocked = false;
+    voiceState.speakBlocked = false;
     try {
         if (voiceState.cfg?.tts === 'server' && m.answer_id) {
-            try { finished = await voiceSpeakServer(m.answer_id, gen); } catch (_) { finished = await voiceSpeakBrowser(m.speech || m.text, gen); }
+            try { finished = await voiceSpeakServer(m.answer_id, gen); } catch (err) {
+                if (err && err.code === 'autoplay') blocked = true;
+                else if (gen === voiceState.gen) finished = await voiceSpeakBrowser(m.speech || m.text, gen);
+            }
         } else {
             // Sunucunun düzelttiği okunuş metni (sayılar, birimler, marka/model adları) varsa o okunur; ekranda asıl cevap kalır.
             finished = await voiceSpeakBrowser(m.speech || m.text, gen);
         }
+        if (voiceState.speakBlocked) blocked = true;
     } finally {
         if (gen === voiceState.gen) {
             if (voiceState.audioUrl) { URL.revokeObjectURL(voiceState.audioUrl); voiceState.audioUrl = null; }
             voiceState.audio = null;
-            voiceSetPhase('idle');
+            voiceSetPhase('idle', blocked ? voiceErr('autoplay') : undefined);
         }
     }
-    if (finished && voiceState.handsFree && voiceUiVisible()) voiceStartListening();
+    if (finished && !blocked && voiceState.handsFree && voiceUiVisible()) voiceStartListening();
 }
 
 // ---- Soru gönderme ----
 async function voiceAsk(question) {
     const q = String(question || '').replace(/\s+/g, ' ').trim().slice(0, voiceState.cfg?.max_chars || 600);
     if (!q || voiceState.busy) return;
+    voiceUnlockAudio();
     voiceStopSpeaking();
     const input = voiceEl('Input');
     const send = voiceEl('Send');
@@ -12413,7 +12523,9 @@ async function voiceAsk(question) {
     voiceRender();
     let answer = null;
     try {
-        const r = await API.request('POST', '/api/voice/ask', { text: q, lang: voiceLang() });
+        if (navigator.onLine === false) throw Object.assign(new Error('offline'), { offline: true });
+        // Yapay zekâ cevabı (web araması dahil) 15 sn'yi aşabilir: uzun bekleme süresi
+        const r = await API.request('POST', '/api/voice/ask', { text: q, lang: voiceLang() }, { timeoutMs: 75000 });
         if (r && r.answer) {
             answer = { role: 'bot', text: r.answer, speech: typeof r.speech === 'string' ? r.speech : '', answer_id: r.answer_id, used: r.used, error: r.ok === false };
             voiceState.messages.push(answer);
@@ -12421,7 +12533,9 @@ async function voiceAsk(question) {
             voiceState.messages.push({ role: 'bot', text: r.error || 'Yanıt alınamadı.', error: true });
         }
     } catch (err) {
-        let msg = err.message || 'Bağlantı hatası';
+        const kit = voiceKit();
+        const netCode = err.offline ? 'offline' : (kit ? kit.classifyRequestError(err, navigator.onLine) : null);
+        let msg = netCode ? voiceErr(netCode) : (err.message || 'Bağlantı hatası');
         if (err.status === 429 && err.code !== 'VOICE_DAILY_LIMIT') msg = 'Çok hızlı soruyorsunuz veya aylık AI kotanız doldu. Biraz sonra tekrar deneyin.';
         if (err.status === 402) msg = 'Bu özellik mevcut paketinizde yok veya aboneliğiniz aktif değil.';
         voiceState.messages.push({ role: 'bot', text: msg, error: true });
@@ -12430,6 +12544,7 @@ async function voiceAsk(question) {
         if (send) send.disabled = false;
         voiceSetPhase('idle');
         voiceRender();
+        voiceSaveHistory();
     }
     if (answer && !answer.error && voiceState.speakOn && voiceUiVisible()) voiceSpeak(answer);
 }
@@ -12438,15 +12553,30 @@ async function voiceAsk(question) {
 function voiceStartListening() {
     if (voiceState.busy || voiceState.phase === 'listening') return;
     voiceStopSpeaking();
+    // Mikrofon yalnızca https'te açılır; bağlantı yoksa konuşma tanıma da çalışmaz.
+    if (window.isSecureContext === false) return voiceSetPhase('idle', voiceErr('insecure'));
+    if (navigator.onLine === false) return voiceSetPhase('idle', voiceErr('offline'));
     const SR = voiceSpeechRecognition();
     if (SR) return voiceListenBrowser(SR);
     if (voiceState.cfg?.stt === 'server' && voiceCanRecord()) return voiceListenServer();
-    voiceSetPhase('idle', 'Bu tarayıcı konuşma tanımayı desteklemiyor. Sorunuzu yazabilirsiniz.');
+    voiceSetPhase('idle', voiceErr('unsupported'));
 }
 
 function voiceStopListening() {
     if (voiceState.rec) { try { voiceState.rec.stop(); } catch (_) { /* yok say */ } }
     if (voiceState.recorder && voiceState.recorder.state === 'recording') voiceState.recorder.stop();
+}
+
+// Panel kapanınca ya da sayfadan çıkınca: duyulanı göndermeden dinlemeyi bırakır.
+function voiceCancelListening() {
+    if (voiceState.rec) {
+        voiceState.cancelListen = true;
+        try { voiceState.rec.abort(); } catch (_) { try { voiceState.rec.stop(); } catch (__) { /* yok say */ } }
+    }
+    if (voiceState.recorder && voiceState.recorder.state === 'recording') {
+        voiceState.cancelListen = true;
+        voiceState.recorder.stop();
+    }
 }
 
 function voiceListenBrowser(SR) {
@@ -12467,12 +12597,13 @@ function voiceListenBrowser(SR) {
         if (input) input.value = (finalText + interim).trim();
     };
     rec.onerror = e => {
-        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') failed = 'Mikrofon izni verilmedi. Tarayıcı ayarlarından izin verip tekrar deneyin.';
-        else if (e.error === 'no-speech') failed = 'Ses duyamadım. Tekrar deneyin.';
-        else if (e.error !== 'aborted') failed = 'Konuşma tanınamadı. Tekrar deneyin veya yazarak sorun.';
+        const k = voiceKit();
+        const code = k ? k.speechErrorCode(e.error) : (e.error === 'aborted' ? null : 'other');
+        if (code) failed = voiceErr(code);
     };
     rec.onend = () => {
         voiceState.rec = null;
+        if (voiceState.cancelListen) { voiceState.cancelListen = false; voiceSetPhase('idle'); return; }
         const text = (finalText || (input ? input.value : '')).trim();
         if (text && !failed) voiceAsk(text);
         else voiceSetPhase('idle', failed || undefined);
@@ -12483,7 +12614,7 @@ function voiceListenBrowser(SR) {
         voiceSetPhase('listening');
     } catch (_) {
         voiceState.rec = null;
-        voiceSetPhase('idle', 'Mikrofon başlatılamadı.');
+        voiceSetPhase('idle', voiceErr('start-failed'));
     }
 }
 
@@ -12491,8 +12622,9 @@ async function voiceListenServer() {
     let stream;
     try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (_) {
-        voiceSetPhase('idle', 'Mikrofon izni verilmedi. Tarayıcı ayarlarından izin verip tekrar deneyin.');
+    } catch (err) {
+        const k = voiceKit();
+        voiceSetPhase('idle', voiceErr(k ? k.mediaErrorCode(err) : 'not-allowed'));
         return;
     }
     const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
@@ -12505,10 +12637,11 @@ async function voiceListenServer() {
         clearTimeout(voiceState.recTimer);
         stream.getTracks().forEach(t => t.stop());
         voiceState.recorder = null;
+        if (voiceState.cancelListen) { voiceState.cancelListen = false; voiceState.chunks = []; voiceSetPhase('idle'); return; }
         const blob = new Blob(voiceState.chunks, { type: recorder.mimeType || mime || 'audio/webm' });
         voiceState.chunks = [];
-        if (blob.size < 1200) { voiceSetPhase('idle', 'Ses duyamadım. Tekrar deneyin.'); return; }
-        if (blob.size > 650 * 1024) { voiceSetPhase('idle', 'Kayıt çok uzun oldu. Daha kısa sorun.'); return; }
+        if (blob.size < 1200) { voiceSetPhase('idle', voiceErr('no-speech')); return; }
+        if (blob.size > 650 * 1024) { voiceSetPhase('idle', voiceErr('too-long')); return; }
         voiceSetPhase('thinking', 'Sesiniz yazıya çevriliyor…');
         try {
             const b64 = await new Promise((resolve, reject) => {
@@ -12517,12 +12650,14 @@ async function voiceListenServer() {
                 fr.onerror = reject;
                 fr.readAsDataURL(blob);
             });
-            const r = await API.request('POST', '/api/voice/transcribe', { audio: b64, mime: blob.type, lang: voiceLang() });
+            const r = await API.request('POST', '/api/voice/transcribe', { audio: b64, mime: blob.type, lang: voiceLang() }, { timeoutMs: 45000 });
             const text = (r?.text || '').trim();
             if (text) voiceAsk(text);
-            else voiceSetPhase('idle', 'Ses duyamadım. Tekrar deneyin.');
+            else voiceSetPhase('idle', voiceErr('no-speech'));
         } catch (err) {
-            voiceSetPhase('idle', err.message || 'Ses yazıya çevrilemedi.');
+            const k = voiceKit();
+            const code = k ? k.classifyRequestError(err, navigator.onLine) : null;
+            voiceSetPhase('idle', code ? voiceErr(code) : (err.message || 'Ses yazıya çevrilemedi.'));
         }
     };
     recorder.start();
@@ -12531,6 +12666,7 @@ async function voiceListenServer() {
 }
 
 function voiceMicClick() {
+    voiceUnlockAudio();
     if (voiceState.phase === 'listening') return voiceStopListening();
     if (voiceState.phase === 'speaking') return voiceStopSpeaking();
     voiceStartListening();
@@ -12541,12 +12677,13 @@ async function voiceClear() {
     voiceStopSpeaking();
     try { await API.request('DELETE', '/api/voice/history'); } catch (_) { /* sessiz */ }
     voiceState.messages = [];
+    voiceSaveHistory();
     voiceRender();
 }
 
 // Sayfadan çıkınca mikrofon ve ses kapanır.
 function voiceTeardown() {
-    voiceStopListening();
+    voiceCancelListening();
     voiceStopSpeaking();
 }
 
@@ -12558,6 +12695,7 @@ async function loadVoicePage() {
     content.innerHTML = `
         <div class="chatbot-page voice-page" id="voiceRoot" data-phase="idle">
             <div class="chatbot-header">
+                <button type="button" class="voice-back" id="voiceBack" aria-label="Özete dön" title="Özete dön"><i class="fas fa-arrow-left" aria-hidden="true"></i></button>
                 <div class="chatbot-header__title">
                     <i class="fas fa-headset" aria-hidden="true"></i>
                     <div><h2>Sesli Asistan</h2><p id="voiceSubtitle">Konuşarak sorun, sesli cevap alın</p></div>
@@ -12568,6 +12706,7 @@ async function loadVoicePage() {
             <div class="voice-controls">
                 <button type="button" class="voice-mic" id="voiceMic" aria-pressed="false" aria-label="Konuşarak sor"><i class="fas fa-microphone" aria-hidden="true"></i></button>
                 <p class="voice-status" id="voiceStatus" role="status"></p>
+                <button type="button" class="voice-stop" id="voiceStop" hidden><i class="fas fa-stop" aria-hidden="true"></i><span>Okumayı durdur</span></button>
                 <div class="voice-toggles">
                     <label class="voice-toggle"><input type="checkbox" id="voiceSpeakOn"${voiceState.speakOn ? ' checked' : ''}> <span>Cevapları sesli oku</span></label>
                     <label class="voice-toggle"><input type="checkbox" id="voiceHandsFree"${voiceState.handsFree ? ' checked' : ''}> <span>Cevaptan sonra beni yine dinle</span></label>
@@ -12583,15 +12722,18 @@ async function loadVoicePage() {
     document.getElementById('voiceForm').addEventListener('submit', e => { e.preventDefault(); voiceAsk(document.getElementById('voiceInput').value); });
     document.getElementById('voiceClear').addEventListener('click', voiceClear);
     document.getElementById('voiceMic').addEventListener('click', voiceMicClick);
+    document.getElementById('voiceStop').addEventListener('click', voiceStopSpeaking);
+    document.getElementById('voiceBack').addEventListener('click', () => navigateTo('mobile'));
     document.getElementById('voiceSpeakOn').addEventListener('change', e => { voiceState.speakOn = e.target.checked; if (!e.target.checked) voiceStopSpeaking(); });
     document.getElementById('voiceHandsFree').addEventListener('change', e => { voiceState.handsFree = e.target.checked; });
     document.getElementById('voiceStream').addEventListener('click', e => {
         const chip = e.target.closest('[data-voice-q]');
         if (chip) return voiceAsk(chip.getAttribute('data-voice-q'));
         const rp = e.target.closest('[data-voice-replay]');
-        if (rp) voiceSpeak(voiceState.messages[Number(rp.getAttribute('data-voice-replay'))]);
+        if (rp) { voiceUnlockAudio(); voiceSpeak(voiceState.messages[Number(rp.getAttribute('data-voice-replay'))]); }
     });
     if (window.speechSynthesis) window.speechSynthesis.getVoices(); // ses listesini önceden yükle
+    voiceLoadHistory();
     voiceRender();
     voiceSetPhase('idle');
     await voiceLoadConfig(true);
@@ -12648,6 +12790,7 @@ function voiceDockBuild() {
         <div class="voice-controls voice-dock__controls">
             <button type="button" class="voice-mic" id="voiceDockMic" aria-pressed="false" aria-label="Konuşarak sor"><i class="fas fa-microphone" aria-hidden="true"></i></button>
             <p class="voice-status" id="voiceDockStatus" role="status"></p>
+            <button type="button" class="voice-stop" id="voiceDockStop" hidden><i class="fas fa-stop" aria-hidden="true"></i><span>Okumayı durdur</span></button>
             <div class="voice-toggles">
                 <label class="voice-toggle"><input type="checkbox" id="voiceDockSpeakOn"> <span>Cevapları sesli oku</span></label>
                 <label class="voice-toggle"><input type="checkbox" id="voiceDockHandsFree"> <span>Cevaptan sonra beni yine dinle</span></label>
@@ -12663,33 +12806,42 @@ function voiceDockBuild() {
     dock.querySelector('#voiceDockClear').addEventListener('click', voiceClear);
     dock.querySelector('#voiceDockClose').addEventListener('click', () => voiceDockClose(true));
     dock.querySelector('#voiceDockMic').addEventListener('click', voiceMicClick);
+    dock.querySelector('#voiceDockStop').addEventListener('click', voiceStopSpeaking);
     dock.querySelector('#voiceDockSpeakOn').addEventListener('change', e => { voiceState.speakOn = e.target.checked; if (!e.target.checked) voiceStopSpeaking(); });
     dock.querySelector('#voiceDockHandsFree').addEventListener('change', e => { voiceState.handsFree = e.target.checked; });
     dock.querySelector('#voiceDockStream').addEventListener('click', e => {
         const chip = e.target.closest('[data-voice-q]');
         if (chip) return voiceAsk(chip.getAttribute('data-voice-q'));
         const rp = e.target.closest('[data-voice-replay]');
-        if (rp) voiceSpeak(voiceState.messages[Number(rp.getAttribute('data-voice-replay'))]);
+        if (rp) { voiceUnlockAudio(); voiceSpeak(voiceState.messages[Number(rp.getAttribute('data-voice-replay'))]); }
     });
     dock.addEventListener('keydown', e => { if (e.key === 'Escape') voiceDockClose(true); });
     return dock;
 }
 
 function voiceDockSetExpanded(open) {
-    const b = document.getElementById('voiceDockBtn');
-    if (b) b.setAttribute('aria-expanded', open ? 'true' : 'false');
+    document.querySelectorAll('[data-voice-dock-btn]').forEach(b => b.setAttribute('aria-expanded', open ? 'true' : 'false'));
+    document.body.classList.toggle('voice-dock-open', !!open);
 }
 
-async function voiceDockOpen() {
+// opts.listen (varsayılan true): açılır açılmaz dinle. opts.ask: bu soruyu hemen sor (özet ekranındaki hazır sorular).
+async function voiceDockOpen(opts = {}) {
+    const listen = opts.listen !== false && !opts.ask;
     const dock = voiceDockBuild();
+    if (currentPage === 'voice') voiceTeardown();
     voiceState.ui = 'voiceDock';
     dock.querySelector('#voiceDockSpeakOn').checked = voiceState.speakOn;
     dock.querySelector('#voiceDockHandsFree').checked = voiceState.handsFree;
     dock.hidden = false;
     voiceDockSetExpanded(true);
+    voiceLoadHistory();
+    // Telefonda ses ve mikrofon yalnızca dokunuşun içinde başlatılabilir: beklemeden önce kilidi aç ve dinlemeye başla.
+    voiceUnlockAudio();
     if (window.speechSynthesis) window.speechSynthesis.getVoices();
     voiceRender();
     voiceSetPhase('idle');
+    let early = false;
+    if (listen && voiceSpeechRecognition() && !voiceState.busy) { voiceStartListening(); early = voiceState.phase === 'listening'; }
     const access = await ensureFeatureAccess(['ai_insights', 'ai_insights_limited'], 'voice');
     if (voiceState.ui !== 'voiceDock' || dock.hidden) return;
     // Paket bilgisi alınamadıysa (ağ hatası) paneli kapatmayız; sunucu yine paket kontrolünü yapar.
@@ -12701,6 +12853,7 @@ async function voiceDockOpen() {
             <button type="button" class="chatbot-suggestion-chip" data-voice-upgrade>Paketleri gör</button>
         </div>`;
         voiceEl('Stream').querySelector('[data-voice-upgrade]').addEventListener('click', () => { voiceDockClose(); navigateTo('subscription'); });
+        if (early) voiceCancelListening();
         voiceEl('Mic').disabled = true;
         voiceEl('Send').disabled = true;
         voiceEl('Input').disabled = true;
@@ -12712,7 +12865,10 @@ async function voiceDockOpen() {
     await voiceLoadConfig(false);
     if (voiceState.ui !== 'voiceDock' || dock.hidden) return;
     voiceApplyConfig();
+    if (opts.ask) return voiceAsk(opts.ask);
+    if (voiceState.phase === 'listening' || voiceState.busy) return;
     voiceSetPhase('idle');
+    if (!listen || early) return;
     // Mikrofona dokunan kişi doğrudan konuşmak ister: dinlemeyi hemen başlat; mikrofon yoksa yazı alanına odaklan.
     if (voiceMicAvailable()) voiceStartListening();
     else voiceEl('Input').focus();
@@ -12721,16 +12877,19 @@ async function voiceDockOpen() {
 function voiceDockClose(returnFocus) {
     const dock = document.getElementById('voiceDockRoot');
     if (!dock || dock.hidden) return;
-    if (voiceState.ui === 'voiceDock') { voiceStopListening(); voiceStopSpeaking(); }
+    if (voiceState.ui === 'voiceDock') { voiceCancelListening(); voiceStopSpeaking(); }
     dock.hidden = true;
     voiceDockSetExpanded(false);
-    const btn = document.getElementById('voiceDockBtn');
-    if (btn) btn.setAttribute('data-phase', 'idle');
-    if (returnFocus && btn) btn.focus();
+    document.querySelectorAll('[data-voice-dock-btn]').forEach(b => b.setAttribute('data-phase', 'idle'));
+    if (!returnFocus) return;
+    // Paneli açan düğmeye dön (masaüstünde banner mikrofonu, telefonda alttaki Konuş sekmesi).
+    const btn = [...document.querySelectorAll('[data-voice-dock-btn]')].find(b => b.offsetParent !== null);
+    if (btn) btn.focus();
 }
 
 // Sesli Asistan sayfasındaysa o sayfanın mikrofonunu kullanır; diğer sayfalarda paneli açar/kapatır.
 function voiceDockToggle() {
+    voiceUnlockAudio();
     if (currentPage === 'voice' && document.getElementById('voiceMic')) {
         voiceState.ui = 'voice';
         return voiceMicClick();
@@ -12744,8 +12903,137 @@ function voiceDockToggle() {
 }
 
 function bindVoiceDock() {
-    const b = document.getElementById('voiceDockBtn');
-    if (b && !b.dataset.voiceBound) { b.dataset.voiceBound = '1'; b.addEventListener('click', voiceDockToggle); }
+    // Banner'daki ve telefondaki alt çubuktaki mikrofonlar her sayfada yeniden çizilir: belge düzeyinde dinle.
+    if (document.body.dataset.voiceOpenBound) return;
+    document.body.dataset.voiceOpenBound = '1';
+    document.addEventListener('click', e => {
+        const b = e.target.closest('[data-voice-open]');
+        if (!b) return;
+        e.preventDefault();
+        voiceDockToggle();
+    });
+}
+
+// ============================================
+// TELEFON ÖZETİ — /api/dashboard/mobile-summary
+// Telefonda açılış ekranı: son ayın pazar toplamı, önceki ay ve geçen yılın aynı ayıyla karşılaştırma,
+// yılbaşından bugüne, ilk 5 marka, kullanıcının markası ve 12 aylık eğilim. Sesli soru en üstte.
+// ============================================
+const MOBILE_QUICK_QUESTIONS = [
+    'Geçen ay en çok satan traktör markası hangisi?',
+    'Pazar geçen yıla göre nasıl gidiyor?',
+    'Markamızın payı son aylarda nasıl değişti?'
+];
+
+function mobileSafeColor(c) {
+    return /^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : 'var(--accent, #f97316)';
+}
+
+function mobileChangeHtml(p, label) {
+    const k = window.MobileKit;
+    const ch = k ? k.formatChange(p) : { text: '—', tone: 'none' };
+    const icon = ch.tone === 'up' ? 'fa-arrow-trend-up' : ch.tone === 'down' ? 'fa-arrow-trend-down' : 'fa-minus';
+    return `<span class="m-change m-change--${ch.tone}"><i class="fas ${icon}" aria-hidden="true"></i> ${escapeHtml(ch.text)}${label ? ` <small>${escapeHtml(label)}</small>` : ''}</span>`;
+}
+
+function mobileSummaryHtml(d) {
+    const k = window.MobileKit;
+    const n = v => (k ? k.formatCount(v) : formatNumber(Number(v) || 0));
+    const share = v => (k ? k.formatShare(v) : '—');
+    const name = currentUser?.full_name || currentUser?.name || '';
+    const first = String(name).trim().split(/\s+/)[0] || '';
+    const hello = `<div class="m-hello"><h2>${first ? `Merhaba ${escapeHtml(first)}` : 'Merhaba'}</h2>
+        ${d && d.period ? `<p>Son veri: <strong>${escapeHtml(d.period.label)}</strong></p>` : ''}</div>`;
+    const ask = `<div class="m-ask">
+        <button type="button" class="m-ask__btn" data-m-voice><span class="m-ask__mic" aria-hidden="true"><i class="fas fa-microphone"></i></span><span><strong>Konuşarak sor</strong><small>Bir dokunuşta dinlemeye başlar</small></span></button>
+        <div class="m-ask__chips">${MOBILE_QUICK_QUESTIONS.map((q, i) => `<button type="button" class="m-chip" data-m-ask="${i}">${escapeHtml(q)}</button>`).join('')}</div>
+    </div>`;
+    if (!d || !d.market) {
+        return `${hello}${ask}<div class="card m-card m-empty"><p>Henüz gösterilecek satış verisi yok.</p></div>`;
+    }
+    const m = d.market;
+    const kpis = `<section class="m-section" aria-labelledby="mMarketTitle">
+        <h3 id="mMarketTitle" class="m-section__title">Toplam pazar · ${escapeHtml(d.period.label)}</h3>
+        <div class="card m-card m-hero">
+            <div class="m-hero__value">${n(m.month_total)} <small>adet</small></div>
+            <div class="m-hero__changes">
+                <div>${mobileChangeHtml(m.prev_month?.change_pct)}<span class="m-muted">${escapeHtml(m.prev_month?.label || 'Önceki ay')}: ${n(m.prev_month?.total)}</span></div>
+                <div>${mobileChangeHtml(m.same_month_last_year?.change_pct)}<span class="m-muted">${escapeHtml(m.same_month_last_year?.label || 'Geçen yıl')}: ${n(m.same_month_last_year?.total)}</span></div>
+            </div>
+        </div>
+        <div class="card m-card m-row">
+            <div><span class="m-muted">Yılbaşından bugüne (${escapeHtml(m.ytd?.label || '')})</span><strong>${n(m.ytd?.total)} adet</strong></div>
+            <div class="m-row__end">${mobileChangeHtml(m.ytd?.change_pct, 'geçen yıla göre')}</div>
+        </div>
+    </section>`;
+    const f = d.focus;
+    const focus = f ? `<section class="m-section" aria-labelledby="mFocusTitle">
+        <h3 id="mFocusTitle" class="m-section__title">${escapeHtml(f.name)}</h3>
+        <div class="card m-card m-focus" style="--m-brand:${mobileSafeColor(f.color)}">
+            <div class="m-focus__grid">
+                <div><span class="m-muted">Bu ay satış</span><strong>${n(f.month_sales)}</strong>${mobileChangeHtml(f.month_change_pct, 'geçen yılın aynı ayına göre')}</div>
+                <div><span class="m-muted">Pazar payı</span><strong>${share(f.month_share_pct)}</strong><span class="m-muted">${f.month_rank ? `${f.month_rank}. sıra / ${f.brand_count} marka` : 'Bu ay satış yok'}</span></div>
+                <div><span class="m-muted">Yılbaşından bugüne</span><strong>${n(f.ytd_sales)}</strong>${mobileChangeHtml(f.ytd_change_pct, 'geçen yıla göre')}</div>
+                <div><span class="m-muted">Yıllık pay</span><strong>${share(f.ytd_share_pct)}</strong></div>
+            </div>
+        </div>
+    </section>` : '';
+    const maxSales = (d.top_brands || []).reduce((mx, b) => Math.max(mx, Number(b.sales) || 0), 0);
+    const top = (d.top_brands || []).length ? `<section class="m-section" aria-labelledby="mTopTitle">
+        <h3 id="mTopTitle" class="m-section__title">En çok satan 5 marka · ${escapeHtml(d.period.label)}</h3>
+        <ol class="card m-card m-top">${d.top_brands.map(b => `<li class="m-top__item${f && f.brand_id === b.brand_id ? ' is-focus' : ''}">
+            <span class="m-top__rank">${b.rank}</span>
+            <div class="m-top__body">
+                <div class="m-top__line"><strong>${escapeHtml(b.name)}</strong><span>${n(b.sales)} · ${share(b.share_pct)}</span></div>
+                <div class="m-top__bar" aria-hidden="true"><span style="width:${maxSales > 0 ? Math.max(4, Math.round((Number(b.sales) || 0) * 100 / maxSales)) : 0}%;background:${mobileSafeColor(b.color)}"></span></div>
+            </div>
+        </li>`).join('')}</ol>
+    </section>` : '';
+    const bars = k ? k.trendBars(d.trend) : [];
+    const trend = bars.length ? `<section class="m-section" aria-labelledby="mTrendTitle">
+        <h3 id="mTrendTitle" class="m-section__title">Son 12 ay toplam pazar</h3>
+        <div class="card m-card m-trend" role="img" aria-label="Son 12 ayın aylık toplam satışları">
+            ${bars.map(b => `<div class="m-trend__col${b.is_last ? ' is-last' : ''}" title="${escapeHtml(b.label)}: ${n(b.total)}">
+                <span class="m-trend__bar" style="height:${b.pct}%"></span><span class="m-trend__label">${escapeHtml(b.label)}</span>
+            </div>`).join('')}
+        </div>
+    </section>` : '';
+    const links = `<div class="m-links">
+        <button type="button" class="m-link" data-m-go="dashboard"><i class="fas fa-chart-pie" aria-hidden="true"></i> Ayrıntılı panel</button>
+        <button type="button" class="m-link" data-m-go="total-market"><i class="fas fa-layer-group" aria-hidden="true"></i> Toplam pazar</button>
+    </div>`;
+    return `${hello}${ask}${kpis}${focus}${top}${trend}${links}`;
+}
+
+async function loadMobileHomePage() {
+    const content = document.getElementById('pageContent');
+    if (!content) return;
+    content.innerHTML = `<div class="mobile-home" id="mobileHome">${mobileSummaryHtml(null).replace('Henüz gösterilecek satış verisi yok.', 'Rakamlar yükleniyor…')}</div>`;
+    const root = document.getElementById('mobileHome');
+    root.addEventListener('click', e => {
+        if (e.target.closest('[data-m-voice]')) { voiceDockOpen({ listen: true }); return; }
+        const chip = e.target.closest('[data-m-ask]');
+        if (chip) { voiceDockOpen({ ask: MOBILE_QUICK_QUESTIONS[Number(chip.getAttribute('data-m-ask'))] }); return; }
+        const go = e.target.closest('[data-m-go]');
+        if (go) navigateTo(go.getAttribute('data-m-go'));
+    });
+    const brandId = currentUser?.role === 'admin' && activeBrandContext?.id ? `?brand_id=${encodeURIComponent(activeBrandContext.id)}` : '';
+    let data = null;
+    let failed = false;
+    try {
+        data = await API.request('GET', `/api/dashboard/mobile-summary${brandId}`);
+    } catch (err) {
+        failed = true;
+        console.warn('mobile summary:', err);
+    }
+    if (currentPage !== 'mobile' || !document.getElementById('mobileHome')) return;
+    root.innerHTML = mobileSummaryHtml(data);
+    if (failed) {
+        const empty = root.querySelector('.m-empty p');
+        if (empty) empty.textContent = navigator.onLine === false
+            ? 'İnternet bağlantısı yok. Bağlanınca sayfayı yenileyin.'
+            : 'Rakamlar şu an alınamadı. Biraz sonra tekrar deneyin.';
+    }
 }
 
 

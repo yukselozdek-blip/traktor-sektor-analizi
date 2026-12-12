@@ -29,7 +29,8 @@ const API = {
         }
     },
 
-    async request(method, path, body = null) {
+    // options.timeoutMs: uzun süren istekler (sesli asistan cevabı) için varsayılan 15 sn yerine özel süre.
+    async request(method, path, body = null, options = {}) {
         const cacheKey = `${method}:${path}:${JSON.stringify(body)}`;
         if (method === 'GET' && this.cache.has(cacheKey)) {
             const cached = this.cache.get(cacheKey);
@@ -42,7 +43,7 @@ const API = {
         const opts = { method, headers, credentials: 'same-origin' };
         if (body) opts.body = JSON.stringify(body);
 
-        const res = await this.fetchWithTimeout(`${this.baseURL}${path}`, opts);
+        const res = await this.fetchWithTimeout(`${this.baseURL}${path}`, opts, (options && options.timeoutMs) || this.requestTimeoutMs);
         // Giriş/kayıt denemelerindeki 401 (yanlış şifre) oturum düşmesi değildir: hata mesajı gösterilsin.
         if (res.status === 401 && !/^\/api\/auth\/(login|signup|google|2fa\/(verify|enable|disable|recovery-codes))/.test(path)) {
             this.logout();
@@ -148,6 +149,8 @@ const API = {
     logout() {
         localStorage.removeItem('auth_token');
         localStorage.removeItem('user_data');
+        // Sesli sohbet geçmişi (oturum içi) aynı sekmede başka kullanıcıya kalmasın
+        try { Object.keys(sessionStorage).filter(k => k.startsWith('voice_history_v1')).forEach(k => sessionStorage.removeItem(k)); } catch (e) { /* depolama kapalı olabilir */ }
         const go = () => { window.location.href = this.getLoginDestination(); };
         // Sunucu çerezi siler; ağ hatasında bile yönlendir.
         fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })

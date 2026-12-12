@@ -129,7 +129,7 @@ app.use((req, res, next) => {
 // under the original URLs so HTML and ?v= cache-busting keep working.
 const MINIFIED_ASSETS = new Map();
 if (process.env.NODE_ENV === 'production' || process.env.SERVE_MINIFIED === '1') {
-    for (const f of ['app_v3.js', 'api_v3.js', 'brand_experience.js', 'report_registry.js', 'inline-actions.js', 'login.js', 'signup.js', 'reset-password.js', 'style.css', 'billing.css', 'media-watch.css', 'admin.js', 'kurum.js', 'admin.css', 'landing.js', 'landing.css']) {
+    for (const f of ['app_v3.js', 'api_v3.js', 'mobile.js', 'brand_experience.js', 'report_registry.js', 'inline-actions.js', 'login.js', 'signup.js', 'reset-password.js', 'style.css', 'billing.css', 'media-watch.css', 'admin.js', 'kurum.js', 'admin.css', 'landing.js', 'landing.css']) {
         const min = f.replace(/\.(js|css)$/, '.min.$1');
         if (fs.existsSync(path.join(__dirname, 'public', 'dist', min))) MINIFIED_ASSETS.set('/' + f, '/dist/' + min);
     }
@@ -6952,6 +6952,7 @@ app.post('/api/admin/whatsapp-phones/:id/reject', authMiddleware, adminOnly, asy
 });
 
 require('./src/routes/dashboard-admin')(app, { bcrypt, pool, authMiddleware, adminOnly });
+require('./src/routes/mobile-summary')(app, { pool, authMiddleware });
 require('./src/routes/sales-analysis')(app, { pool, authMiddleware, formatPeriodLabel, roundMetric, calculateYoY, getBrandSqlAliases, requireFeature });
 // ============================================
 // MINIMAX AI ANALYSIS (OpenAI-compatible API)

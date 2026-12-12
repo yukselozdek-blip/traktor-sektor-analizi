@@ -14425,3 +14425,178 @@ body.is-brand-banner .be-kpi-grid {
 @media (max-width: 768px) {
     .voice-dock { top: auto; bottom: 0; right: 0; left: 0; width: 100%; height: min(78vh, 600px); border-radius: 16px 16px 0 0; }
 }
+
+/* =====================================================================
+   TELEFON (≤767px): alt sekme çubuğu, tam ekran sesli sohbet, özet ekranı.
+   Masaüstü görünümüne dokunmaz; alt çubuk ve "Özet" menüsü yalnızca telefonda görünür.
+   ===================================================================== */
+.mobile-tabbar { display: none; }
+.menu-item--mobile-only { display: none !important; }
+
+/* Banner'daki mikrofon (masaüstü): üst çubuk gizli olduğu için sesli asistana buradan ulaşılır */
+.bh-mc-voice {
+    width: 34px; height: 34px; border-radius: 50%; flex: 0 0 auto;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--on-brand-line, rgba(255, 255, 255, 0.35));
+    background: rgba(2, 6, 23, 0.28); color: var(--on-brand, #fff); cursor: pointer; font-size: 14px;
+    transition: background 0.15s ease, transform 0.15s ease;
+}
+.bh-mc-voice:hover { background: rgba(2, 6, 23, 0.5); transform: translateY(-1px); }
+.bh-mc-voice:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.bh-mc-voice[aria-expanded="true"] { background: rgba(2, 6, 23, 0.6); }
+.bh-mc-voice[data-phase="listening"] { background: var(--danger); border-color: var(--danger); animation: voicePulse 1.4s infinite ease-out; }
+.bh-mc-voice[data-phase="speaking"] { background: var(--info); border-color: var(--info); }
+
+/* Okumayı durdur düğmesi (sayfa ve panel) */
+.voice-stop {
+    display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px;
+    border-radius: 999px; border: 1px solid var(--info); background: transparent;
+    color: var(--text-primary); font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.voice-stop[hidden] { display: none; }
+.voice-stop:hover { background: rgba(6, 182, 212, 0.12); }
+.voice-stop:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+.voice-back { display: none; }
+
+/* Özet ekranı (telefon açılışı; masaüstünde menüden açılırsa ortada dar sütun) */
+.mobile-home { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.m-hello h2 { margin: 0; font-size: 22px; color: var(--text-primary); }
+.m-hello p { margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); }
+.m-ask { display: flex; flex-direction: column; gap: 10px; }
+.m-ask__btn {
+    display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 12px 16px;
+    border: none; border-radius: 18px; cursor: pointer; text-align: left;
+    background: var(--brand-primary); color: var(--on-brand, #fff);
+    box-shadow: 0 8px 24px rgba(var(--brand-primary-rgb), 0.35);
+}
+.m-ask__btn:focus-visible { outline: 3px solid var(--text-primary); outline-offset: 3px; }
+.m-ask__btn strong { display: block; font-size: 18px; }
+.m-ask__btn small { display: block; font-size: 12px; opacity: 0.85; margin-top: 2px; }
+.m-ask__mic {
+    flex: 0 0 auto; width: 48px; height: 48px; border-radius: 50%; font-size: 20px;
+    display: inline-flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.2);
+}
+.m-ask__chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.m-ask__chips::-webkit-scrollbar { display: none; }
+.m-chip {
+    flex: 0 0 auto; max-width: 260px; min-height: 40px; padding: 8px 14px; border-radius: 999px;
+    border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-primary);
+    font-size: 13px; text-align: left; cursor: pointer; white-space: normal;
+}
+.m-chip:focus-visible, .m-link:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+.m-section { display: flex; flex-direction: column; gap: 8px; }
+.m-section__title { margin: 4px 2px 0; font-size: 13px; font-weight: 600; color: var(--text-secondary); text-transform: none; }
+.m-card { padding: 14px 16px; margin: 0; }
+.m-muted { display: block; font-size: 12px; color: var(--text-muted); }
+.m-hero__value { font-size: 34px; font-weight: 800; color: var(--text-primary); line-height: 1.1; }
+.m-hero__value small { font-size: 14px; font-weight: 500; color: var(--text-secondary); }
+.m-hero__changes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.m-change { display: inline-flex; align-items: center; gap: 5px; font-size: 15px; font-weight: 700; }
+.m-change small { font-size: 11px; font-weight: 500; color: var(--text-muted); }
+.m-change--up { color: var(--success); }
+.m-change--down { color: var(--danger); }
+.m-change--flat, .m-change--none { color: var(--text-secondary); }
+.m-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.m-row strong { display: block; font-size: 18px; color: var(--text-primary); margin-top: 2px; }
+.m-row__end { text-align: right; }
+.m-focus { border-left: 4px solid var(--m-brand, var(--brand-primary)); }
+.m-focus__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; }
+.m-focus__grid strong { display: block; font-size: 20px; color: var(--text-primary); margin: 2px 0; }
+.m-focus__grid .m-change { font-size: 13px; flex-wrap: wrap; }
+.m-top { list-style: none; display: flex; flex-direction: column; gap: 12px; }
+.m-top__item { display: flex; align-items: center; gap: 12px; }
+.m-top__item.is-focus .m-top__line strong { color: var(--brand-primary); }
+.m-top__rank {
+    flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; font-size: 13px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--bg-card-hover); color: var(--text-primary);
+}
+.m-top__body { flex: 1; min-width: 0; }
+.m-top__line { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--text-secondary); }
+.m-top__line strong { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-top__line span { white-space: nowrap; }
+.m-top__bar { height: 6px; margin-top: 6px; border-radius: 999px; background: var(--bg-card-hover); overflow: hidden; }
+.m-top__bar span { display: block; height: 100%; border-radius: 999px; }
+.m-trend { display: flex; align-items: flex-end; gap: 4px; height: 150px; padding-bottom: 8px; }
+.m-trend__col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
+.m-trend__bar { width: 100%; max-width: 22px; border-radius: 4px 4px 0 0; background: rgba(var(--brand-primary-rgb), 0.45); }
+.m-trend__col.is-last .m-trend__bar { background: var(--brand-primary); }
+.m-trend__label { font-size: 10px; color: var(--text-muted); }
+.m-links { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.m-link {
+    min-height: 48px; border-radius: 12px; border: 1px solid var(--border-color);
+    background: var(--bg-card); color: var(--text-primary); font-size: 14px; cursor: pointer;
+}
+.m-empty p { margin: 0; color: var(--text-secondary); }
+
+@media (max-width: 767.98px) {
+    .menu-item--mobile-only { display: flex !important; }
+    .bh-mc-voice { display: none; }
+
+    /* Alt sekme çubuğu: Özet · Konuş · Menü */
+    .mobile-tabbar {
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 1250;
+        display: grid; grid-template-columns: 1fr 1.2fr 1fr; align-items: end;
+        padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
+        background: var(--bg-card); border-top: 1px solid var(--border-color);
+        box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.25);
+    }
+    .mobile-tabbar__item {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+        min-height: 52px; border: none; background: transparent; color: var(--text-secondary);
+        font-size: 12px; font-weight: 600; cursor: pointer; border-radius: 12px;
+    }
+    .mobile-tabbar__item i { font-size: 19px; }
+    .mobile-tabbar__item.is-active { color: var(--brand-primary); }
+    .mobile-tabbar__item:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+    .mobile-tabbar__talk i {
+        width: 56px; height: 56px; margin-top: -22px; border-radius: 50%; font-size: 22px;
+        display: inline-flex; align-items: center; justify-content: center;
+        background: var(--brand-primary); color: var(--on-brand, #fff);
+        box-shadow: 0 6px 18px rgba(var(--brand-primary-rgb), 0.45);
+    }
+    .mobile-tabbar__talk { color: var(--text-primary); }
+    .mobile-tabbar__talk[data-phase="listening"] i { background: var(--danger); animation: voicePulse 1.4s infinite ease-out; }
+    .mobile-tabbar__talk[data-phase="speaking"] i { background: var(--info); }
+    .main-content { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+    body.voice-dock-open { overflow: hidden; }
+    body.voice-dock-open .mobile-tabbar,
+    body.is-voice-page .mobile-tabbar { display: none; }
+
+    /* Sesli sohbet paneli telefonda tam ekran */
+    .voice-dock {
+        top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100vh; height: 100dvh;
+        border: none; border-radius: 0; box-shadow: none;
+        padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .voice-dock__head { padding: 10px 12px; }
+    .voice-dock__icon { width: 44px; height: 44px; border-radius: 12px; font-size: 17px; }
+    .voice-dock .voice-mic, .voice-page .voice-mic { width: 84px; height: 84px; font-size: 30px; }
+    .voice-dock__form input, .voice-page .chatbot-input-bar input { font-size: 16px; } /* iOS'ta yakınlaştırmayı önler */
+    .voice-dock__form .chatbot-send-btn { min-width: 44px; min-height: 44px; }
+
+    /* Sesli Asistan sayfası telefonda tam ekran, geri düğmesi özete döner */
+    body.is-voice-page #brandBannerHost { display: none; }
+    .voice-page {
+        position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 1280;
+        height: 100vh; height: 100dvh; min-height: 0; max-width: none; margin: 0;
+        border: none; border-radius: 0; box-shadow: none;
+        padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .voice-page .chatbot-header { padding: 10px 12px; }
+    .voice-back {
+        display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+        width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--border-color);
+        background: transparent; color: var(--text-primary); font-size: 17px; cursor: pointer;
+    }
+    .voice-page .chatbot-header__title > i { display: none; }
+
+    .mobile-home { gap: 12px; }
+    body.is-mobile-home .page-content { padding: 12px 12px 20px; }
+}
+@media (max-width: 767.98px) and (prefers-reduced-motion: reduce) {
+    .mobile-tabbar__talk[data-phase="listening"] i { animation: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .bh-mc-voice[data-phase="listening"] { animation: none; }
+}
