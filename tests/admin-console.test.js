@@ -5,7 +5,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { startServer, SKIP_DB, SKIP_REASON } = require('./helpers');
 
-const ALL_PERMS = ['audit.read', 'dashboard.view', 'features.manage', 'members.write', 'orgs.read', 'orgs.write', 'staff.manage', 'users.read', 'users.write'];
+const ALL_PERMS = ['ai.manage', 'audit.read', 'dashboard.view', 'features.manage', 'members.write', 'orgs.read', 'orgs.write', 'staff.manage', 'users.read', 'users.write'];
 const VIEWER_PERMS = ['audit.read', 'dashboard.view', 'orgs.read', 'users.read'];
 const futureDate = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
 

@@ -1,5 +1,15 @@
 # Değişiklik Günlüğü
 
+## Aralık 2026 — sesli yapay zekâ asistanı
+
+### 12 Aralık 2026 — Sesli Asistan ve Yapay Zekâ Araçları paneli
+- Müşteri tarafı: yeni "Sesli Asistan" sayfası (menüde AI Asistan'ın altında). Müşteri mikrofona dokunup konuşur ya da yazar; cevap ekranda görünür ve sesli okunur. "Cevaptan sonra beni yine dinle" ile eller serbest sohbet. Cevaplar seçili dilde (Türkçe / English / 中文) üretilir ve okunur. Paket kapısı AI Asistan ile aynı (`ai_insights`, `ai_insights_limited`); aylık AI kotası geçerli.
+- Konuşma tanıma varsayılanı tarayıcının Web Speech API'si (Chrome, Edge, Safari). Yönetici açarsa OpenAI ses tanıma (`gpt-4o-mini-transcribe`) ile tüm tarayıcılarda kayıt gönderilir. Seslendirme: tarayıcı sesi ya da OpenAI doğal ses (`gpt-4o-mini-tts`). Sunucu seslendirmesi yalnızca sunucunun o kullanıcıya ürettiği cevaplar için çalışır.
+- Yönetim paneli: `/admin` içinde "Yapay Zekâ Araçları" (yeni izin `ai.manage`). Sağlayıcı (OpenAI, Anthropic Claude, Google Gemini, OpenAI uyumlu uç nokta), model, API anahtarı, web araması, ses seçenekleri, kişi başı günlük soru sınırı ve asistana ek talimat. Anahtarlar AES-256-GCM ile şifreli saklanır (`AI_SETTINGS_ENC_KEY`, yoksa `JWT_SECRET`), tarayıcıya hiç gönderilmez, panelde yalnızca son 4 karakter görünür; denetim kaydına yalnızca değişen alan adları yazılır. "Bağlantıyı test et" kayıtlı ayarlarla tek kısa istek gönderir.
+- Model, uygulama verisine mevcut asistan motorunu (`resolveAssistantQuestion`) araç olarak çağırarak, güncel dünya bilgisine sağlayıcının web aramasıyla ulaşır. Model/anahtar girilmemişse ya da kapalıysa Sesli Asistan mevcut motorla (yalnızca uygulama verisi) çalışmaya devam eder; AI Asistan sayfası değişmedi.
+- Güvenlik: oturum, paket özelliği, AI kotası, dakikalık hız sınırı, günlük sınır; `Permissions-Policy` mikrofonu yalnızca kendi alan adına açar, CSP'ye `media-src 'self' blob:` eklendi.
+- Migration `013_ai_settings.sql`. Testler: `tests/voice-assistant.test.js` (yardımcılar DB'siz; uçlar DB ile). Gerçek bir sağlayıcı anahtarıyla deneme bu kayıtta yapılmadı.
+
 ## Aralık 2026 — çok dilli arayüz
 
 ### 12 Aralık 2026 — Türkçe / English / 中文 dil seçimi

@@ -1,0 +1,284 @@
+'use strict';
+// Sesli asistanın model çağrıları. Tüm çağrılar SUNUCUDAN yapılır; anahtar tarayıcıya gitmez.
+// Desteklenen sağlayıcılar (src/lib/ai-settings.js PROVIDERS):
+//  - openai            : Responses API + yerleşik web_search aracı + fonksiyon araçları
+//  - anthropic         : Messages API + sunucu tarafı web_search aracı + istemci araçları
+//  - gemini            : generateContent + fonksiyon araçları; web araması ayrı bir google_search çağrısıyla
+//  - openai_compatible : /chat/completions + fonksiyon araçları (web araması yok)
+// Uygulama verisi, modele "query_app_data" aracı olarak verilir (mevcut asistan motoru).
+// Ses: OpenAI konuşma tanıma (transcriptions) ve sesli okuma (audio/speech), yöneticinin seçimine bağlı.
+const { redactSecrets } = require('./ai-settings');
+
+const CALL_TIMEOUT_MS = 30000;
+const MAX_TOOL_ROUNDS = 4;
+const MAX_TOOL_RESULT_CHARS = 6000;
+
+const DEFAULT_URLS = {
+    openai: 'https://api.openai.com/v1',
+    anthropic: 'https://api.anthropic.com',
+    gemini: 'https://generativelanguage.googleapis.com'
+};
+
+class ProviderError extends Error {
+    constructor(status, detail) {
+        super(`AI sağlayıcı hatası (${status})`);
+        this.status = status;
+        this.detail = redactSecrets(detail);
+    }
+}
+
+async function postJson(url, headers, body, fetchImpl) {
+    let res;
+    try {
+        res = await fetchImpl(url, {
+            method: 'POST',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(CALL_TIMEOUT_MS)
+        });
+    } catch (err) {
+        if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw new ProviderError(504, 'zaman aşımı');
+        throw new ProviderError(502, err && err.message);
+    }
+    const text = await res.text();
+    if (!res.ok) throw new ProviderError(res.status, text);
+    try { return JSON.parse(text); } catch (_) { throw new ProviderError(502, 'geçersiz JSON yanıtı'); }
+}
+
+const clip = s => {
+    const t = String(s == null ? '' : s);
+    return t.length > MAX_TOOL_RESULT_CHARS ? t.slice(0, MAX_TOOL_RESULT_CHARS) + ' …' : t;
+};
+const parseArgs = raw => {
+    if (raw && typeof raw === 'object') return raw;
+    try { return JSON.parse(raw || '{}'); } catch (_) { return {}; }
+};
+
+// Claude 4.6 ve sonrası (Fable/Mythos dahil) güncel web araması sürümünü ve effort ayarını destekler.
+const isNewClaude = model => /(opus|sonnet|haiku)-(4-[6-9]|[5-9])|fable|mythos/.test(String(model));
+const isOpenAiReasoning = model => /^(gpt-5|o\d)/.test(String(model));
+
+// tools: [{ name, description, parameters (JSON şema), run: async (args) => string }]
+// Dönen: { text, model, usage: { input, output }, toolsUsed: Set<string> }
+
+// ---------------- OpenAI (Responses API) ----------------
+async function runOpenAI(cfg, { system, history, userText, tools, webSearch }, fetchImpl) {
+    const url = `${DEFAULT_URLS.openai}/responses`;
+    const headers = { Authorization: `Bearer ${cfg.apiKey}` };
+    const fnTools = tools.map(t => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters }));
+    const usage = { input: 0, output: 0 };
+    const toolsUsed = new Set();
+    let useWeb = webSearch;
+    const base = () => {
+        const allTools = useWeb ? [{ type: 'web_search' }, ...fnTools] : fnTools;
+        const b = { model: cfg.model, instructions: system, max_output_tokens: 4000, store: true };
+        if (allTools.length) b.tools = allTools;
+        if (isOpenAiReasoning(cfg.model)) b.reasoning = { effort: 'low' };
+        return b;
+    };
+    const firstInput = [...history.map(m => ({ role: m.role, content: m.text })), { role: 'user', content: userText }];
+    let resp;
+    try {
+        resp = await postJson(url, headers, Object.assign(base(), { input: firstInput }), fetchImpl);
+    } catch (err) {
+        // Bazı modeller web aramasını desteklemez: bir kez aramasız dene
+        if (useWeb && err instanceof ProviderError && err.status === 400) {
+            useWeb = false;
+            resp = await postJson(url, headers, Object.assign(base(), { input: firstInput }), fetchImpl);
+        } else throw err;
+    }
+    for (let round = 0; ; round++) {
+        usage.input += resp.usage?.input_tokens || 0;
+        usage.output += resp.usage?.output_tokens || 0;
+        const out = Array.isArray(resp.output) ? resp.output : [];
+        if (out.some(i => i.type === 'web_search_call')) toolsUsed.add('web_search');
+        const calls = out.filter(i => i.type === 'function_call');
+        if (!calls.length || round >= MAX_TOOL_ROUNDS) {
+            const text = out.filter(i => i.type === 'message')
+                .flatMap(i => (i.content || []).filter(c => c.type === 'output_text').map(c => c.text)).join('\n').trim();
+            return { text, model: resp.model || cfg.model, usage, toolsUsed };
+        }
+        const outputs = [];
+        for (const c of calls) {
+            const tool = tools.find(t => t.name === c.name);
+            toolsUsed.add(c.name);
+            const result = tool ? await tool.run(parseArgs(c.arguments)) : 'Bilinmeyen araç';
+            outputs.push({ type: 'function_call_output', call_id: c.call_id, output: clip(result) });
+        }
+        resp = await postJson(url, headers, Object.assign(base(), { previous_response_id: resp.id, input: outputs }), fetchImpl);
+    }
+}
+
+// ---------------- Anthropic (Messages API) ----------------
+async function runAnthropic(cfg, { system, history, userText, tools, webSearch }, fetchImpl) {
+    const url = `${DEFAULT_URLS.anthropic}/v1/messages`;
+    const headers = { 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01' };
+    const newGen = isNewClaude(cfg.model);
+    const toolDefs = tools.map(t => ({ name: t.name, description: t.description, input_schema: t.parameters }));
+    if (webSearch) toolDefs.push({ type: newGen ? 'web_search_20260318' : 'web_search_20250305', name: 'web_search', max_uses: 3 });
+    const messages = [...history.map(m => ({ role: m.role, content: m.text })), { role: 'user', content: userText }];
+    const usage = { input: 0, output: 0 };
+    const toolsUsed = new Set();
+    for (let round = 0; ; round++) {
+        const body = { model: cfg.model, max_tokens: 4096, system, messages };
+        if (toolDefs.length) body.tools = toolDefs;
+        if (newGen) body.output_config = { effort: 'low' }; // sesli sohbet: hızlı ve kısa yanıt
+        const resp = await postJson(url, headers, body, fetchImpl);
+        usage.input += resp.usage?.input_tokens || 0;
+        usage.output += resp.usage?.output_tokens || 0;
+        // Boş metin blokları geri gönderilirken API tarafından reddedilir.
+        const content = (Array.isArray(resp.content) ? resp.content : []).filter(b => !(b.type === 'text' && !b.text));
+        if (content.some(b => b.type === 'server_tool_use')) toolsUsed.add('web_search');
+        const text = content.filter(b => b.type === 'text').map(b => b.text).join('').trim();
+        if (resp.stop_reason === 'refusal') {
+            return { text: text || '', refused: true, model: resp.model || cfg.model, usage, toolsUsed };
+        }
+        if (round >= MAX_TOOL_ROUNDS) return { text, model: resp.model || cfg.model, usage, toolsUsed };
+        if (resp.stop_reason === 'pause_turn') {
+            // Sunucu tarafı araç (web araması) uzun sürdü: aynı içerikle devam ettir
+            messages.push({ role: 'assistant', content });
+            continue;
+        }
+        if (resp.stop_reason !== 'tool_use') return { text, model: resp.model || cfg.model, usage, toolsUsed };
+        const results = [];
+        for (const b of content.filter(x => x.type === 'tool_use')) {
+            const tool = tools.find(t => t.name === b.name);
+            toolsUsed.add(b.name);
+            const result = tool ? await tool.run(parseArgs(b.input)) : 'Bilinmeyen araç';
+            results.push({ type: 'tool_result', tool_use_id: b.id, content: clip(result) });
+        }
+        messages.push({ role: 'assistant', content });
+        messages.push({ role: 'user', content: results });
+    }
+}
+
+// ---------------- Google Gemini ----------------
+async function geminiWebSearch(cfg, query, fetchImpl, usage) {
+    const url = `${DEFAULT_URLS.gemini}/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent`;
+    const resp = await postJson(url, { 'x-goog-api-key': cfg.apiKey }, {
+        contents: [{ role: 'user', parts: [{ text: `Search the web and give a short factual summary with source names: ${query}` }] }],
+        tools: [{ google_search: {} }],
+        generationConfig: { maxOutputTokens: 1024 }
+    }, fetchImpl);
+    usage.input += resp.usageMetadata?.promptTokenCount || 0;
+    usage.output += resp.usageMetadata?.candidatesTokenCount || 0;
+    const parts = resp.candidates?.[0]?.content?.parts || [];
+    return parts.map(p => p.text || '').join('').trim() || 'Sonuç bulunamadı.';
+}
+
+async function runGemini(cfg, { system, history, userText, tools, webSearch }, fetchImpl) {
+    const url = `${DEFAULT_URLS.gemini}/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent`;
+    const headers = { 'x-goog-api-key': cfg.apiKey };
+    const usage = { input: 0, output: 0 };
+    const toolsUsed = new Set();
+    const allTools = tools.slice();
+    if (webSearch) {
+        allTools.push({
+            name: 'web_search',
+            description: 'Search the internet for current, general or world information (news, prices, weather, companies, agriculture). Returns a short summary with sources.',
+            parameters: { type: 'object', properties: { query: { type: 'string', description: 'Search query' } }, required: ['query'] },
+            run: args => geminiWebSearch(cfg, String(args.query || '').slice(0, 300), fetchImpl, usage)
+        });
+    }
+    const contents = [...history.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.text }] })),
+        { role: 'user', parts: [{ text: userText }] }];
+    const fnDecls = allTools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters }));
+    for (let round = 0; ; round++) {
+        const body = { systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 2048 } };
+        if (fnDecls.length) body.tools = [{ functionDeclarations: fnDecls }];
+        const resp = await postJson(url, headers, body, fetchImpl);
+        usage.input += resp.usageMetadata?.promptTokenCount || 0;
+        usage.output += resp.usageMetadata?.candidatesTokenCount || 0;
+        const cand = resp.candidates?.[0];
+        const parts = cand?.content?.parts || [];
+        const calls = parts.filter(p => p.functionCall);
+        const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
+        if (!calls.length || round >= MAX_TOOL_ROUNDS) return { text, model: cfg.model, usage, toolsUsed };
+        contents.push(cand.content); // düşünce imzaları dahil olduğu gibi geri gönderilir
+        const responses = [];
+        for (const p of calls) {
+            const tool = allTools.find(t => t.name === p.functionCall.name);
+            toolsUsed.add(p.functionCall.name);
+            const result = tool ? await tool.run(parseArgs(p.functionCall.args)) : 'Bilinmeyen araç';
+            responses.push({ functionResponse: { name: p.functionCall.name, response: { result: clip(result) } } });
+        }
+        contents.push({ role: 'user', parts: responses });
+    }
+}
+
+// ---------------- OpenAI uyumlu (chat/completions) ----------------
+async function runCompatible(cfg, { system, history, userText, tools }, fetchImpl) {
+    const url = `${cfg.baseUrl}/chat/completions`;
+    const headers = { Authorization: `Bearer ${cfg.apiKey}` };
+    const fnTools = tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
+    const messages = [{ role: 'system', content: system }, ...history.map(m => ({ role: m.role, content: m.text })), { role: 'user', content: userText }];
+    const usage = { input: 0, output: 0 };
+    const toolsUsed = new Set();
+    for (let round = 0; ; round++) {
+        const body = { model: cfg.model, messages, max_tokens: 1500 };
+        if (fnTools.length) body.tools = fnTools;
+        const resp = await postJson(url, headers, body, fetchImpl);
+        usage.input += resp.usage?.prompt_tokens || 0;
+        usage.output += resp.usage?.completion_tokens || 0;
+        const msg = resp.choices?.[0]?.message || {};
+        const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+        const text = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+        if (!calls.length || round >= MAX_TOOL_ROUNDS) return { text, model: resp.model || cfg.model, usage, toolsUsed };
+        messages.push({ role: 'assistant', content: msg.content || null, tool_calls: calls });
+        for (const c of calls) {
+            const name = c.function && c.function.name;
+            const tool = tools.find(t => t.name === name);
+            toolsUsed.add(name);
+            const result = tool ? await tool.run(parseArgs(c.function.arguments)) : 'Bilinmeyen araç';
+            messages.push({ role: 'tool', tool_call_id: c.id, content: clip(result) });
+        }
+    }
+}
+
+const RUNNERS = { openai: runOpenAI, anthropic: runAnthropic, gemini: runGemini, openai_compatible: runCompatible };
+
+async function runChat(cfg, params, fetchImpl = fetch) {
+    const runner = RUNNERS[cfg.provider];
+    if (!runner) throw new ProviderError(400, 'bilinmeyen sağlayıcı');
+    return runner(cfg, Object.assign({ history: [], tools: [], webSearch: false }, params), fetchImpl);
+}
+
+// ---------------- Ses (OpenAI) ----------------
+const STT_LANG = { tr: 'tr', en: 'en', zh: 'zh' };
+
+async function transcribe(voiceKey, audio, mime, lang, fetchImpl = fetch) {
+    const ext = /ogg/.test(mime) ? 'ogg' : /mp4|m4a|aac/.test(mime) ? 'm4a' : /wav/.test(mime) ? 'wav' : /mpeg|mp3/.test(mime) ? 'mp3' : 'webm';
+    const form = new FormData();
+    form.append('file', new Blob([audio], { type: mime || 'audio/webm' }), `speech.${ext}`);
+    form.append('model', 'gpt-4o-mini-transcribe');
+    if (STT_LANG[lang]) form.append('language', STT_LANG[lang]);
+    let res;
+    try {
+        res = await fetchImpl(`${DEFAULT_URLS.openai}/audio/transcriptions`, {
+            method: 'POST', headers: { Authorization: `Bearer ${voiceKey}` }, body: form, signal: AbortSignal.timeout(CALL_TIMEOUT_MS)
+        });
+    } catch (err) {
+        throw new ProviderError(504, err && err.message);
+    }
+    const text = await res.text();
+    if (!res.ok) throw new ProviderError(res.status, text);
+    try { return String(JSON.parse(text).text || '').trim(); } catch (_) { return ''; }
+}
+
+async function speak(voiceKey, text, voice, fetchImpl = fetch) {
+    let res;
+    try {
+        res = await fetchImpl(`${DEFAULT_URLS.openai}/audio/speech`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${voiceKey}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model: 'gpt-4o-mini-tts', voice, input: text, response_format: 'mp3', instructions: 'Speak warmly and naturally, like a friendly expert colleague.' }),
+            signal: AbortSignal.timeout(CALL_TIMEOUT_MS)
+        });
+    } catch (err) {
+        throw new ProviderError(504, err && err.message);
+    }
+    if (!res.ok) throw new ProviderError(res.status, await res.text());
+    return Buffer.from(await res.arrayBuffer());
+}
+
+module.exports = { runChat, transcribe, speak, ProviderError, isNewClaude };

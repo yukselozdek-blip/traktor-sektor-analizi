@@ -14,7 +14,8 @@ const PERMISSIONS = [
     { key: 'users.write', name: 'Kullanıcıları yönetme', description: 'Kullanıcıyı aktif/pasif yapma, elle (kartsız) abonelik tanımlama' },
     { key: 'features.manage', name: 'Özellikleri yönetme', description: 'Küresel özellik bayraklarını açma/kapatma' },
     { key: 'staff.manage', name: 'Ekibi yönetme', description: 'Ekip üyesi ekleme/çıkarma ve rol atama (super_admin atama ve rol düzenleme yalnızca superuser)' },
-    { key: 'audit.read', name: 'Denetim kaydını görüntüleme', description: 'Yönetim denetim kaydını görüntüleme' }
+    { key: 'audit.read', name: 'Denetim kaydını görüntüleme', description: 'Yönetim denetim kaydını görüntüleme' },
+    { key: 'ai.manage', name: 'Yapay zekâ araçlarını yönetme', description: 'Sesli asistanın sağlayıcı, model ve API anahtarı ayarları' }
 ];
 
 const CATALOG_KEYS = PERMISSIONS.map(p => p.key);
