@@ -1,5 +1,14 @@
 # Değişiklik Günlüğü
 
+## Aralık 2026 — çok dilli arayüz
+
+### 12 Aralık 2026 — Türkçe / English / 中文 dil seçimi
+- Dil seçici: uygulama üst çubuğunda, tanıtım sayfası menüsünde (masaüstü ve mobil) ve `/kurum` üst çubuğunda; giriş, kayıt ve şifre sıfırlama sayfalarında sağ altta. Varsayılan Türkçe; seçim `localStorage` (`app_lang`) içinde saklanır. `?lang=en`, `?lang=zh`, `?lang=tr` bağlantı parametresi dili seçer (pazarlama bağlantıları için).
+- `public/i18n.js`: Türkçe dışındaki dilde `public/i18n/<dil>.js` sözlüğünü yükler; metin düğümlerini, `title`/`placeholder`/`aria-label`/`alt` niteliklerini, `document.title`'ı, Chart.js etiket/başlık/ipuçlarını ve `alert`/`confirm` iletilerini çevirir. Dinamik içerik `MutationObserver` ile çevrilir. `{0}` yer tutuculu kalıplar, "Etiket: değer", sayı + birim ve `%12,5 → 12,5%` biçimleri desteklenir. `tr-TR` ile çağrılan sayı/tarih biçimleri seçilen dilin yerel ayarına yönlenir. Türkçe seçiliyken hiçbir şeye dokunulmaz.
+- Sözlük kaynağı `i18n/en.json`, `i18n/zh.json` (yaklaşık 3.450 metin, sunucu hata iletileri dahil). Üretim: `node scripts/i18n-build.js`. Eksik metin listesi: `node scripts/i18n-extract.js`.
+- Kapsam dışı: `/admin` yönetim paneli; AI asistan ve AI öngörü yanıtları (sunucuda Türkçe üretilir); veritabanından gelen serbest metinler (marka tanıtım içerikleri, medya haberleri). İl, marka ve model adları bilerek çevrilmez.
+- Testler: `tests/i18n.test.js` (sözlük bütünlüğü, sayfa bağlantıları, çeviri çekirdeği). Tarayıcı denetimleri (`e2e:*`) bu kayıtta çalıştırılmadı.
+
 ## Ekim 2026 — yönetim paneli ve kurumsal sözleşme
 
 ### 17 Ekim 2026 — yönetim paneli (Faz 1) ve kurumsal sözleşme
