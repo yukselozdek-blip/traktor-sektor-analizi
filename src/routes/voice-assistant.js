@@ -43,6 +43,7 @@ const { toSpeechText, buildSystemPrompt, splitSpeechChunks, LANGS } = require('.
 const live = require('../lib/voice-live');
 const salesLib = require('../lib/sales-query');
 const SALES_TOOL = salesLib.SALES_TOOL;
+const salesVisual = salesLib.salesVisual;
 
 const MAX_TEXT_CHARS = 600;
 const MAX_AUDIO_B64 = 900 * 1024; // ~650 KB ses (yaklaşık 1 dakika)
@@ -117,14 +118,20 @@ module.exports = function registerVoiceAssistant(app, ctx) {
 
     // Yapılandırılmış satış sorgusu (beygir aralığı, marka, il, dönem…): kesin rakam ya da açık "veri yok".
     // Veritabanı hatasında model sessiz kalmasın diye söylenebilir bir cümle döner.
-    async function runSalesTool(args, latest) {
+    // Döner: { text, visual }. visual: ekranda gösterilecek grafik/tablo/harita tarifi ya da null.
+    async function runSalesQuery(args, latest) {
         try {
             const r = await salesQuery.run(args || {}, latest);
-            return String((r && r.text) || 'Veri bulunamadı.').slice(0, 6000);
+            let visual = null;
+            try { visual = salesVisual(r, args && args.template); } catch (err) { console.error('voice sales visual error:', err && err.message); }
+            return { text: String((r && r.text) || 'Veri bulunamadı.').slice(0, 6000), visual };
         } catch (err) {
             console.error('voice sales query error:', err && err.message);
-            return 'Satış verisi sorgusu şu an çalışmadı; rakam veremiyorum. Kullanıcıya bunu açıkça söyle ve biraz sonra yeniden sormasını öner.';
+            return { text: 'Satış verisi sorgusu şu an çalışmadı; rakam veremiyorum. Kullanıcıya bunu açıkça söyle ve biraz sonra yeniden sormasını öner.', visual: null };
         }
+    }
+    async function runSalesTool(args, latest) {
+        return (await runSalesQuery(args, latest)).text;
     }
 
     // Okunacak metin: Türkçede sayılar/birimler/kısaltmalar yazıya, marka ve model adları sözlükteki okunuşa çevrilir.
@@ -354,6 +361,8 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 model, lang, latest, persona: cfg.persona, voice: cfg.geminiTts.voice,
                 webSearch: cfg.webSearch, queryTool: QUERY_TOOL, resumeHandle, compiled, aliases
             });
+            // Ekrandaki görseli kapatma aracı tarayıcıda çalışır (sunucuya gelmez). Sıra: query_sales, hide_visual, ...
+            salesLib.addToLiveSetup(setup, live.HIDE_VISUAL_TOOL);
             salesLib.addToLiveSetup(setup, lang === 'tr' ? toLiveDeclaration(SALES_TOOL, { compiled, aliases }) : SALES_TOOL);
             const tok = await createLiveToken(cfg.geminiTts.key, model);
             if (!resumeHandle) await recordAiUsage(uid, 'voice_assistant', String(model).slice(0, 80), 0, 0, req);
@@ -389,9 +398,10 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             const args = b.args && typeof b.args === 'object' && !Array.isArray(b.args) ? b.args : {};
             if (b.name === SALES_TOOL.name) {
                 const latest = await latestPeriod();
-                const result = await runSalesTool(isTr ? salesArgsFromLive(args, compiled, aliases) : args, latest);
+                const r = await runSalesQuery(isTr ? salesArgsFromLive(args, compiled, aliases) : args, latest);
                 logUsage();
-                return res.json({ ok: true, result: speakable(result), elapsed_ms: Date.now() - t0 });
+                // Görsel tarayıcıda gösterilir (model görmez): adlar asıl yazımıyla kalır.
+                return res.json({ ok: true, result: speakable(r.text), visual: r.visual, elapsed_ms: Date.now() - t0 });
             }
             if (b.name !== QUERY_TOOL.name) return res.status(400).json({ ok: false, error: 'Bilinmeyen araç' });
             let q = String(args.question || '').replace(/\s+/g, ' ').trim().slice(0, 500);

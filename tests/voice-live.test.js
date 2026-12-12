@@ -578,6 +578,33 @@ describe('Canlı görüşme akışı (sahte tarayıcı)', () => {
         } finally { sess.stop(); env.restore(); }
     });
 
+    it('görseli kapatmak gibi anında biten araçta bekleme sözü çalmaz', async () => {
+        const env = fakeEnv();
+        try {
+            const ran = [];
+            var sess = VL.createLiveSession({
+                requestSession: async () => ({ token: 't', ws_url: 'wss://x.invalid', setup: {}, has_fallback: false }),
+                loadFillers: async () => [{ kind: 'start', audio: Buffer.from('A1').toString('base64') }, { kind: 'wait', audio: Buffer.from('W1').toString('base64') }],
+                runTool: async name => { ran.push(name); return 'Görsel kapatıldı.'; },
+                isQuickTool: name => name === 'hide_visual'
+            });
+            await sess.start();
+            await tick();
+            const ws = env.sockets[0];
+            ws.serverSends({ setupComplete: {} });
+            ws.serverSends({ serverContent: { inputTranscription: { text: 'kapat şunu' } } });
+            env.sources.length = 0;
+            ws.serverSends({ toolCall: { functionCalls: [{ id: 'h1', name: 'hide_visual', args: {} }] } });
+            assert.equal(env.sources.length, 0, 'bekleme sözü yok');
+            await tick();
+            assert.deepEqual(ran, ['hide_visual']);
+            const resp = ws.sent.find(m => m.toolResponse);
+            assert.equal(resp.toolResponse.functionResponses[0].response.result, 'Görsel kapatıldı.');
+            ws.serverSends({ toolCall: { functionCalls: [{ id: 'q1', name: 'query_sales', args: {} }] } });
+            assert.equal(env.sources.length, 1, 'veri sorgusunda söz yine çalar');
+        } finally { sess.stop(); env.restore(); }
+    });
+
     it('ilk model bağlanmazsa ikinci model denenir; o da olmazsa eski yönteme dönmek için bildirir', async () => {
         const env = fakeEnv();
         try {

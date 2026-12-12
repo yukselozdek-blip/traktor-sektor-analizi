@@ -12284,7 +12284,9 @@ const voiceState = {
     // Telefonda sesli görüşme görünümü: etkin mi, dinleme kendiliğinden mi başladı, ekranı açık tutma kilidi, çalınamayan cevap
     call: false, autoListen: false, wakeLock: null, replayPending: null,
     // Canlı görüşme (Gemini Live): açık oturum; açılamazsa bu sayfa ziyaretinde eski yönteme dönülür
-    live: null, liveFailed: false
+    live: null, liveFailed: false,
+    // Görüşmede tam ekran görsel (public/voice-visual.js): görüşme ekranına bağlı ekran
+    visual: null
 };
 function voiceEl(name) { return document.getElementById(voiceState.ui + name); }
 // Etkin görünüm ekranda mı? (Panel kapatıldıysa gelen cevap sesli okunmaz, mikrofon yeniden açılmaz.)
@@ -12554,6 +12556,7 @@ function voiceSetPhase(phase, text) {
         cs.textContent = text || callLabels[phase] || '';
         cs.classList.toggle('is-alert', !!text && phase === 'idle');
     }
+    voiceVisualStatus();
     voiceLevelStart();
     const orb = voiceEl('Orb');
     if (orb) {
@@ -12993,6 +12996,38 @@ function voiceLiveFillers(lang) {
     }
     return voiceLiveFillerCache[lang];
 }
+// ---- Görüşmede tam ekran görsel ----
+// query_sales sonucuyla gelen görsel tarifi görüşmenin üstünde tam ekran açılır; görüşme altta sürer.
+// Kullanıcı (Kapat, aşağı kaydırma, Esc) ya da asistan (hide_visual) kapatır.
+function voiceVisual() {
+    const root = voiceEl('Root');
+    const host = root && root.querySelector('.voice-call');
+    if (!host || !window.VoiceVisual) return null;
+    const v = voiceState.visual;
+    if (v && v.element.isConnected && host.contains(v.element)) return v;
+    if (v) { try { v.destroy(); } catch (_) { /* yok say */ } }
+    voiceState.visual = window.VoiceVisual.createCard(host, {
+        onChange: open => { const r = voiceEl('Root'); if (r) r.toggleAttribute('data-visual', !!open); }
+    });
+    voiceVisualStatus();
+    return voiceState.visual;
+}
+function voiceVisualShow(spec) {
+    if (!spec || !voiceState.live) return false;
+    const v = voiceVisual();
+    return !!(v && v.show(spec));
+}
+function voiceVisualClose(by) {
+    const v = voiceState.visual;
+    return !!(v && v.close(by));
+}
+function voiceVisualStatus() {
+    const v = voiceState.visual;
+    if (!v) return;
+    const text = { idle: '', listening: 'Dinliyorum', thinking: 'Düşünüyorum', speaking: 'Konuşuyorum' };
+    v.setStatus(voiceState.phase, text[voiceState.phase] || '');
+}
+
 function voiceLiveStart() {
     if (voiceState.live) return;
     voiceStopSpeaking();
@@ -13006,9 +13041,15 @@ function voiceLiveStart() {
         requestSession: (idx, handle) => API.request('POST', '/api/voice/live/session',
             handle ? { lang, model_index: idx, resume_handle: handle } : { lang, model_index: idx }, { timeoutMs: 20000 }),
         runTool: async (name, args) => {
+            // Görseli kapatmak tarayıcıda olur; sunucuya gitmez.
+            if (name === 'hide_visual') return voiceVisualClose('assistant') ? 'Görsel kapatıldı.' : 'Ekranda açık görsel yoktu.';
             const r = await API.request('POST', '/api/voice/live/tool', { name, args, lang }, { timeoutMs: 60000 });
+            if (voiceState.live === session && r && r.visual) {
+                try { voiceVisualShow(r.visual); } catch (_) { /* görsel çizilemezse konuşma sürer */ }
+            }
             return (r && r.result) || '';
         },
+        isQuickTool: name => name === 'hide_visual',
         onState: st => {
             if (voiceState.live !== session) return;
             const m = VOICE_LIVE_TEXT[st];
@@ -13033,11 +13074,13 @@ function voiceLiveStop(text) {
     if (!session) return;
     voiceState.live = null;
     session.stop();
+    voiceVisualClose('system');
     voiceLiveUi(false);
     voiceSetPhase('idle', text);
 }
 function voiceLiveEnded(reason, err) {
     voiceState.live = null;
+    voiceVisualClose('system');
     voiceLiveUi(false);
     const k = voiceKit();
     if (reason === 'mic') return voiceSetPhase('idle', voiceErr(k ? k.mediaErrorCode(err) : 'not-allowed'));
@@ -13079,6 +13122,7 @@ async function voiceClear() {
 // Sayfadan çıkınca mikrofon ve ses kapanır.
 function voiceTeardown() {
     voiceLiveStop();
+    if (voiceState.visual) { try { voiceState.visual.destroy(); } catch (_) { /* yok say */ } voiceState.visual = null; }
     voiceCancelListening();
     voiceStopSpeaking();
     voiceKeepAwake(false);
