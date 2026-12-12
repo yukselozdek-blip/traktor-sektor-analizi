@@ -1,6 +1,5 @@
 require('dotenv').config();
 const express = require('express');
-const { normalizePhoneE164, maskPhone } = require('./src/lib/whatsapp-approval');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const cors = require('cors');
@@ -13,8 +12,7 @@ const crypto = require('crypto');
 const app = express();
 const {
     PORT, JWT_SECRET, SUPERUSER_EMAILS_LIST, IS_PRODUCTION, safeEqualStr, errMsg, APP_BASE_URL,
-    WHATSAPP_QUERY_API_KEY, WHATSAPP_VERIFY_TOKEN, WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID,
-    MEDIA_WATCH_WEBHOOK_KEY, N8N_WHATSAPP_PROCESSOR_URL, N8N_MODEL_INTEL_WEBHOOK_URL, MODEL_IMAGE_BRIDGE_URL
+    MEDIA_WATCH_WEBHOOK_KEY, N8N_MODEL_INTEL_WEBHOOK_URL, MODEL_IMAGE_BRIDGE_URL
 } = require('./src/config');
 const { pool } = require('./src/db');
 const salesQueryLib = require('./src/lib/sales-query');
@@ -114,11 +112,8 @@ app.use((req, res, next) => {
 app.use('/api/billing/webhook/stripe', express.raw({ type: '*/*', limit: '1mb' }));
 // JSON gövde sınırı: varsayılan 1mb (DoS azaltma). Yalnızca toplu veri alan
 // webhook/ingest yolları 10mb'lık ayrı ayrıştırıcı kullanır.
-const jsonVerify = (req, res, buf) => {
-    if (req.originalUrl && req.originalUrl.startsWith('/api/public/whatsapp/webhook')) req.rawBody = buf;
-};
-const jsonDefaultParser = express.json({ limit: '1mb', verify: jsonVerify });
-const jsonLargeParser = express.json({ limit: '10mb', verify: jsonVerify });
+const jsonDefaultParser = express.json({ limit: '1mb' });
+const jsonLargeParser = express.json({ limit: '10mb' });
 const LARGE_JSON_PATHS = new Set([
     '/api/media-watch/ingest',
     '/api/model-intelligence/gallery-callback',
@@ -964,7 +959,7 @@ app.get('/api/sales/model-region', authMiddleware, async (req, res) => {
 });
 
 // ============================================
-// WHATSAPP / N8N QUERY HELPERS
+// ASİSTAN SORGU YARDIMCILARI
 // ============================================
 const MONTH_NAMES_TR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 const BRAND_ALIAS_MAP = {
@@ -2960,12 +2955,12 @@ BAĞLAM VE YORUMLAMA:
 - Tarla traktörü yoğunsa → İç Anadolu, tahıl kuşağı
 - HP segmenti büyükse → büyük işletme, kiralama, müteahhitlik
 
-WHATSAPP FORMATLAMA:
+SOHBET FORMATLAMA:
 - Vurgu: *kalın metin* kullan
 - Listeler: tire (-) veya emoji (🚜 📊 📉 🌱) ile
 - Çok emoji kullanma, ciddi ama modern kurumsal dil
 - Sayılar: Türkçe format (1.234 ve %12,5)
-- Paragraflar kısa, WhatsApp'ta okunabilir
+- Paragraflar kısa, sohbet penceresinde kolay okunur
 - Çince, Japonca veya başka yabancı dilde karakter KULLANMA. Sadece Türkçe yaz.
 
 HALÜSİNASYON ÖNLEYİCİ:
@@ -3057,7 +3052,7 @@ async function interpretResultsShort(question, result) {
             body: JSON.stringify({
                 model: MINIMAX_MODEL,
                 messages: [
-                    { role: 'system', content: 'Türkiye traktör sektörü veri analisti. WhatsApp formatında kısa Türkçe cevap ver. *kalın* kullan. Verilerin dönemini belirt. Çince karakter KULLANMA.' },
+                    { role: 'system', content: 'Türkiye traktör sektörü veri analisti. Kısa sohbet formatında Türkçe cevap ver. *kalın* kullan. Verilerin dönemini belirt. Çince karakter KULLANMA.' },
                     { role: 'user', content: `Soru: "${question}"\nVeri (${result.rowCount} satır): ${dataPreview}\n\nBu veriyi kısa ve net yorumla. Sonunda 1 proaktif öneri ekle.` }
                 ],
                 temperature: 0.3,
@@ -3490,7 +3485,7 @@ function buildCiroSql(question, history, latestPeriod) {
 }
 
 // ═══ LOKAL YORUMLAMA MOTORU (Groq olmadan çalışır) ═══
-// SQL sonuçlarını sorunun türüne göre WhatsApp-dostu narratif metne çevirir
+// SQL sonuçlarını sorunun türüne göre sohbet dostu narratif metne çevirir
 function buildLocalInterpretation(question, result, latestPeriod) {
     if (!result.rows || result.rows.length === 0) return null;
 
@@ -3891,55 +3886,6 @@ async function resolveAssistantQuestion(question, phoneNumber) {
     };
 }
 
-async function sendWhatsAppTextMessage(to, body) {
-    if (!WHATSAPP_ACCESS_TOKEN || !WHATSAPP_PHONE_NUMBER_ID) {
-        throw new Error('WhatsApp credentials tanımlı değil');
-    }
-
-    const response = await fetch(`${process.env.WHATSAPP_GRAPH_API_BASE || 'https://graph.facebook.com/v21.0'}/${WHATSAPP_PHONE_NUMBER_ID}/messages`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${WHATSAPP_ACCESS_TOKEN}`
-        },
-        body: JSON.stringify({
-            messaging_product: 'whatsapp',
-            to,
-            type: 'text',
-            text: { body }
-        })
-    });
-
-    if (!response.ok) {
-        const errorBody = await response.text();
-        throw new Error(`WhatsApp send failed: ${response.status} ${errorBody}`);
-    }
-
-    return response.json();
-}
-
-async function forwardWhatsAppEventToN8n(payload) {
-    if (!N8N_WHATSAPP_PROCESSOR_URL) {
-        return false;
-    }
-
-    const response = await fetch(N8N_WHATSAPP_PROCESSOR_URL, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...(WHATSAPP_QUERY_API_KEY ? { 'x-query-token': WHATSAPP_QUERY_API_KEY } : {})
-        },
-        body: JSON.stringify(payload)
-    });
-
-    if (!response.ok) {
-        const errText = await response.text();
-        throw new Error(`n8n forward failed (${response.status}): ${errText}`);
-    }
-
-    return true;
-}
-
 function getPublicUrl(path) {
     if (!APP_BASE_URL) return null;
     return `${APP_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
@@ -4158,7 +4104,7 @@ function wrapReportHtml(title, subtitle, sections) {
       <p>${escapeHtml(subtitle)}</p>
     </div>
     ${sections.join('\n')}
-    <div class="footer">StratejikPlan WhatsApp Sales Assistant | Railway + Groq + PostgreSQL</div>
+    <div class="footer">Traktör Sektör Analizi · app.tarimtraktor.com</div>
   </div>
 </body>
 </html>`;
@@ -4679,8 +4625,7 @@ require('./src/routes/public')(app, {
     pool, authMiddleware, adminOnly, getLatestSalesPeriod, getBrandCatalog, normalizeSearchText,
     buildBrandExecutiveData, renderBrandExecutiveHtml, buildBrandCompareExecutiveData, renderBrandCompareHtml,
     buildMarketOverviewData, renderMarketOverviewHtml, textToSql, buildSmartFallbackSql, executeSafeSql,
-    interpretResults, buildCiroSql, resolveAssistantQuestion, addToConversation, getConversationHistory,
-    sendWhatsAppTextMessage,
+    interpretResults, buildCiroSql,
     get lastGroqError() { return lastGroqError; },
     get MINIMAX_API_KEY() { return MINIMAX_API_KEY; }
 });
@@ -6610,10 +6555,10 @@ async function getPlanLimits(userId, userRole) {
             const p = await getPreviewPlanFeatures(preview);
             if (p) return p.plan_limits;
         }
-        return { max_rivals: -1, history_months: -1, ai_queries_monthly: -1, export_rows_monthly: -1, api_requests_monthly: -1, whatsapp_phones: -1 };
+        return { max_rivals: -1, history_months: -1, ai_queries_monthly: -1, export_rows_monthly: -1, api_requests_monthly: -1 };
     }
     const sub = await getUserActiveSubscription(userId);
-    if (!sub) return { max_rivals: 0, history_months: 0, ai_queries_monthly: 0, export_rows_monthly: 0, api_requests_monthly: 0, whatsapp_phones: 0 };
+    if (!sub) return { max_rivals: 0, history_months: 0, ai_queries_monthly: 0, export_rows_monthly: 0, api_requests_monthly: 0 };
     // Kurum aboneliğinde limitler (plan + limit istisnaları) türetilmiş nesnede hazır gelir.
     if (sub.plan_limits && typeof sub.plan_limits === 'object' && sub.source === 'organization') return sub.plan_limits;
     const r = await pool.query(`SELECT plan_limits FROM subscription_plans WHERE id = $1`, [sub.plan_id]);
@@ -6633,8 +6578,7 @@ app.get('/api/billing/usage', authMiddleware, async (req, res) => {
                 ai_queries: meter.ai_queries_count,
                 ai_tokens: Number(meter.ai_tokens_used || 0),
                 exports: meter.export_rows_count,
-                api_requests: meter.api_request_count,
-                whatsapp_queries: meter.whatsapp_query_count
+                api_requests: meter.api_request_count
             },
             limits,
             warnings: buildUsageWarnings(meter, limits)
@@ -6829,146 +6773,6 @@ app.put('/api/billing/rivals', authMiddleware, async (req, res) => {
     }
 });
 
-// ============================================
-// WHATSAPP TELEFON YÖNETİMİ — sadece Enterprise
-// ============================================
-app.get('/api/billing/whatsapp', authMiddleware, async (req, res) => {
-    try {
-        const limits = await getPlanLimits(req.user.id, req.user.role);
-        if (limits.whatsapp_phones === 0 && req.user.role !== 'admin') {
-            return res.status(402).json({ code: 'WHATSAPP_NOT_INCLUDED', error: 'WhatsApp kanalı sadece Enterprise pakette' });
-        }
-        const r = await pool.query(
-            `SELECT id, phone_e164, display_name, role_label, is_active, is_primary, admin_approved, last_query_at, monthly_query_count
-             FROM whatsapp_phones WHERE user_id = $1 ORDER BY is_primary DESC, activated_at`,
-            [req.user.id]
-        );
-        r.rows.forEach(p => { p.approval = p.admin_approved ? 'approved' : 'pending'; });
-        res.json({ phones: r.rows, max_phones: limits.whatsapp_phones, used: r.rows.length });
-    } catch (err) {
-        logRouteError(req, err, 'GET /api/billing/whatsapp');
-        res.status(500).json({ error: 'Sunucu hatası' });
-    }
-});
-
-app.post('/api/billing/whatsapp', authMiddleware, async (req, res) => {
-    try {
-        const { phone_e164, display_name, role_label, is_primary } = req.body || {};
-        const normalized = normalizePhoneE164(phone_e164);
-        if (!normalized) {
-            return res.status(400).json({ error: 'Geçerli bir telefon numarası girin (+905xxxxxxxxx)' });
-        }
-
-        const limits = await getPlanLimits(req.user.id, req.user.role);
-        if (limits.whatsapp_phones === 0 && req.user.role !== 'admin') {
-            return res.status(402).json({ code: 'WHATSAPP_NOT_INCLUDED', error: 'WhatsApp kanalı paketinizde yok' });
-        }
-        const existing = await pool.query(`SELECT COUNT(*)::int AS c FROM whatsapp_phones WHERE user_id = $1`, [req.user.id]);
-        if (limits.whatsapp_phones !== -1 && existing.rows[0].c >= limits.whatsapp_phones) {
-            return res.status(400).json({ error: `En fazla ${limits.whatsapp_phones} telefon hattı tanımlanabilir` });
-        }
-        const dup = await pool.query(`SELECT id FROM whatsapp_phones WHERE phone_e164 = $1`, [normalized]);
-        if (dup.rows.length > 0) return res.status(409).json({ error: 'Bu numara başka bir hesaba kayıtlı' });
-
-        const sub = await getUserActiveSubscription(req.user.id);
-        const ins = await pool.query(
-            `INSERT INTO whatsapp_phones (user_id, subscription_id, phone_e164, display_name, role_label, is_primary, admin_approved)
-             VALUES ($1, $2, $3, $4, $5, $6, false) RETURNING *`,
-            [req.user.id, sub?.id || null, normalized, display_name || null, role_label || null, !!is_primary]
-        );
-        res.status(201).json({ success: true, approval: 'pending', phone: ins.rows[0], note: 'Numaranız admin onayından sonra aktif olacaktır.' });
-    } catch (err) {
-        logRouteError(req, err, 'POST /api/billing/whatsapp');
-        res.status(500).json({ error: errMsg(err) });
-    }
-});
-
-app.delete('/api/billing/whatsapp/:id', authMiddleware, async (req, res) => {
-    try {
-        const r = await pool.query(`DELETE FROM whatsapp_phones WHERE id = $1 AND user_id = $2 RETURNING id`, [req.params.id, req.user.id]);
-        if (r.rows.length === 0) return res.status(404).json({ error: 'Telefon bulunamadı' });
-        res.json({ success: true });
-    } catch (err) {
-        logRouteError(req, err, 'DELETE /api/billing/whatsapp/:id');
-        res.status(500).json({ error: 'Sunucu hatası' });
-    }
-});
-
-app.post('/api/billing/whatsapp/:id/approve', authMiddleware, adminOnly, async (req, res) => {
-    try {
-        await pool.query(
-            `UPDATE whatsapp_phones SET admin_approved = true, admin_approved_at = NOW(), admin_approved_by = $1 WHERE id = $2`,
-            [req.user.id, req.params.id]
-        );
-        res.json({ success: true });
-    } catch (err) {
-        logRouteError(req, err, 'POST /api/billing/whatsapp/:id/approve');
-        res.status(500).json({ error: 'Sunucu hatası' });
-    }
-});
-
-// Admin: WhatsApp numara onay kuyruğu (asistan yalnızca onaylı numaralara cevap verir)
-app.get('/api/admin/whatsapp-phones', authMiddleware, adminOnly, async (req, res) => {
-    try {
-        const status = String(req.query.status || '');
-        if (status && !['pending', 'approved'].includes(status)) {
-            return res.status(400).json({ error: 'status pending veya approved olmalı' });
-        }
-        const where = status === 'approved' ? 'wp.admin_approved = true'
-            : status === 'pending' ? 'wp.admin_approved IS NOT TRUE' : 'TRUE';
-        const r = await pool.query(
-            `SELECT wp.id, wp.phone_e164, wp.display_name, wp.admin_approved, wp.admin_approved_at, wp.admin_rejected_at,
-                    u.email AS user_email, u.company_name, b.name AS brand_name
-             FROM whatsapp_phones wp
-             JOIN users u ON u.id = wp.user_id
-             LEFT JOIN brands b ON b.id = u.brand_id
-             WHERE ${where}
-             ORDER BY wp.activated_at DESC LIMIT 500`
-        );
-        res.json({
-            phones: r.rows.map(p => ({
-                id: p.id,
-                user_email: p.user_email,
-                brand: p.brand_name || p.company_name || null,
-                phone_masked: maskPhone(p.phone_e164),
-                phone_e164: p.phone_e164,
-                status: p.admin_approved ? 'approved' : (p.admin_rejected_at ? 'rejected' : 'pending'),
-                approved_at: p.admin_approved_at
-            }))
-        });
-    } catch (err) {
-        logRouteError(req, err, 'GET /api/admin/whatsapp-phones');
-        res.status(500).json({ error: 'Sunucu hatası' });
-    }
-});
-
-app.post('/api/admin/whatsapp-phones/:id/approve', authMiddleware, adminOnly, async (req, res) => {
-    try {
-        const r = await pool.query(
-            `UPDATE whatsapp_phones SET admin_approved = true, admin_approved_at = NOW(), admin_approved_by = $1,
-                    admin_rejected_at = NULL, admin_rejected_by = NULL
-             WHERE id = $2 RETURNING id`, [req.user.id, parseInt(req.params.id, 10) || 0]);
-        if (!r.rows.length) return res.status(404).json({ error: 'Telefon bulunamadı' });
-        res.json({ success: true, status: 'approved' });
-    } catch (err) {
-        logRouteError(req, err, 'POST /api/admin/whatsapp-phones/:id/approve');
-        res.status(500).json({ error: 'Sunucu hatası' });
-    }
-});
-
-app.post('/api/admin/whatsapp-phones/:id/reject', authMiddleware, adminOnly, async (req, res) => {
-    try {
-        const r = await pool.query(
-            `UPDATE whatsapp_phones SET admin_approved = false, admin_approved_at = NULL, admin_approved_by = NULL,
-                    admin_rejected_at = NOW(), admin_rejected_by = $1
-             WHERE id = $2 RETURNING id`, [req.user.id, parseInt(req.params.id, 10) || 0]);
-        if (!r.rows.length) return res.status(404).json({ error: 'Telefon bulunamadı' });
-        res.json({ success: true, status: 'rejected' });
-    } catch (err) {
-        logRouteError(req, err, 'POST /api/admin/whatsapp-phones/:id/reject');
-        res.status(500).json({ error: 'Sunucu hatası' });
-    }
-});
 
 require('./src/routes/dashboard-admin')(app, { bcrypt, pool, authMiddleware, adminOnly });
 require('./src/routes/mobile-summary')(app, { pool, authMiddleware });
@@ -6981,8 +6785,8 @@ const MINIMAX_BASE_URL = process.env.MINIMAX_BASE_URL || 'https://api.minimax.io
 const MINIMAX_MODEL = 'MiniMax-M2.7';
 
 // ============================================
-// WHATSAPP KONUŞMA HAFIZASI (Session Memory)
-// Her kullanıcının son 10 mesajını tutar
+// ASİSTAN KONUŞMA HAFIZASI (Session Memory)
+// Her oturum anahtarının son 10 mesajını tutar
 // ============================================
 const conversationMemory = new Map(); // phone → [{role, content, timestamp}]
 const MEMORY_MAX_MESSAGES = 10;

@@ -10,7 +10,6 @@ description: Traktör Sektör Analizi platformunun güvenlik kuralları için te
 İlgili eş anayasalar:
 - `../kimlik-dogrulama-anayasasi/SKILL.md` (kayıt, giriş, davet kodu, e-posta doğrulaması)
 - `../abonelik-odeme-anayasasi/SKILL.md` (abonelik, kota, ödeme akışı)
-- `../stratejikplan-whatsapp-sales-assistant/SKILL.md` (WhatsApp asistanı)
 - `../medya-takip-anayasasi/SKILL.md` (medya takip marka kapsamı)
 - `../kalite-ve-ajan-koordinasyon-anayasasi/SKILL.md` (test, CI, ajan işleri)
 - `../erisilebilirlik-tasarim-anayasasi/SKILL.md` (ön yüz kuralları)
@@ -66,7 +65,6 @@ description: Traktör Sektör Analizi platformunun güvenlik kuralları için te
 | Hata mesajı | `errMsg()` ayrıntı yerine `Sunucu hatası` döner | `src/config.js` |
 | Çerez | `Secure` her zaman | `isSecureRequest` |
 | CSP | `upgrade-insecure-requests` eklenir | `server.js` (`cspDirectives`) |
-| WhatsApp webhook | `WHATSAPP_APP_SECRET` yoksa POST `503` | `src/routes/public.js` |
 | Doğrulama token'ı | Kayıt yanıtında `verify_token_dev` **dönmez** | `src/routes/signup-google.js` |
 | Mail bağlantıları | Yalnızca `APP_BASE_URL`'den üretilir (`Host` başlığına güvenilmez) | `src/lib/app-url.js` |
 | `JWT_SECRET` yoksa | Rastgele geçici anahtar + yüksek sesli uyarı (her yeniden başlatmada oturumlar düşer) | `src/config.js` |
@@ -134,7 +132,7 @@ Kullanıcı veya veritabanı kaynaklı HİÇBİR değer `innerHTML`/şablon dizg
 ## 5. SQL GÜVENLİĞİ
 
 1. **Her zaman parametrik sorgu** (`$1, $2, ANY($3::int[])`). Kullanıcı girdisi SQL dizgesine yapıştırılmaz. Dinamik tablo/sütun gerekiyorsa sabit allow-list ile seçilir.
-2. **Text-to-SQL (WhatsApp/asistan)**: LLM'in ürettiği SQL yalnızca `src/lib/sql-guard.js` → `isSafeSql` geçerse çalışır:
+2. **Text-to-SQL (yazılı/sesli asistan)**: LLM'in ürettiği SQL yalnızca `src/lib/sql-guard.js` → `isSafeSql` geçerse çalışır:
    - Tek ifade, yorum/`"`/`$`/`\` yok; yalnızca `SELECT`/`WITH`; yazma/DDL/`SET`/`COPY` vb. anahtar sözcükler yasak.
    - **Tablo allow-list'i** (`SQL_ALLOWED_TABLES`): `sales_view, sales_data, brands, provinces, tractor_models, teknik_veri, tuik_veri, market_share`; `users`, ödeme, abonelik, `auth_audit`, `pg_*`, `information_schema` vb. `SQL_DENY_PATTERN` ile reddedilir.
    - **Fonksiyon allow-list'i** (`SQL_ALLOWED_FUNCTIONS`): listede olmayan her `ad(` çağrısı reddedilir (ör. `query_to_xml`, `repeat`, `current_schema`). Yeni meşru fonksiyon gerekirse listeye eklenir ve `tests/sql-guard.test.js`'e test yazılır.
@@ -163,15 +161,9 @@ Ayrıntı: `../abonelik-odeme-anayasasi/SKILL.md`. Güvenlik açısından deği�
 
 ---
 
-## 8. WHATSAPP
+## 8. WHATSAPP — KALDIRILDI (2026-12)
 
-Ayrıntı: `../stratejikplan-whatsapp-sales-assistant/SKILL.md`.
-- **İmza zorunlu:** `POST /api/public/whatsapp/webhook` → `X-Hub-Signature-256` HMAC-SHA256 (`WHATSAPP_APP_SECRET`, ham gövde `req.rawBody` üzerinden), `safeEqualStr`. Üretimde `WHATSAPP_APP_SECRET` yoksa `503`. Geliştirmede yoksa uyarı loglanır ve imza atlanır.
-- **GET doğrulaması:** `WHATSAPP_VERIFY_TOKEN` boşsa hiçbir istek eşleşmez (403); challenge düz metin (`text/plain`, ≤ 200 karakter).
-- **Dahili sorgu:** `POST /api/public/assistant/sales-query` → `x-query-token` = `WHATSAPP_QUERY_API_KEY` (tanımsızsa `503`, yanlışsa `401`); `question` metin ve ≤ 1000 karakter.
-- **Onaylı numara kapısı:** `src/lib/whatsapp-approval.js` → `checkWhatsappAuthorization`. Numara kayıtlı + `admin_approved` + telefon aktif + kullanıcı aktif + e-postası doğrulanmış + (admin değilse) aktif abonelikte `whatsapp_phones` limiti > 0 olmalı; aksi halde LLM/SQL zinciri **çalıştırılmaz** (webhook sessizce yok sayar, sales-query `403`).
-- **PII:** Loglarda telefon numarası ve mesaj metni YOKTUR; yalnızca `last4(from)` ve uzunluk/neden kodu. Yönetici listesinde `maskPhone` (`phone_masked`). Yeni log satırı numara/mesaj yazmaz.
-- Numara ekleyen kullanıcı `approval: 'pending'` alır; admin onayı olmadan cevap alamaz.
+WhatsApp kanalı (webhook `/api/public/whatsapp/webhook`, dahili `/api/public/assistant/sales-query`, telefon onay uçları ve `src/lib/whatsapp-approval.js`) uygulamadan kaldırıldı. Bu uçlar artık yoktur (404). `whatsapp_phones` tablosu veri olarak durur, okunmaz. Ham gövde (`req.rawBody`) yalnızca bu webhook için tutuluyordu ve kaldırıldı; Stripe webhook'u kendi `express.raw` ayrıştırıcısını kullanır.
 
 ---
 
@@ -214,7 +206,7 @@ Yeni "büyük gövde" gereksinimi `LARGE_JSON_PATHS`'e **bilinçli** eklenir (va
 ## 11. SIRLAR
 
 - Sır (anahtar, token, parola, bağlantı dizesi) **asla** depoya, skill belgesine, test dosyasına (test sabitleri hariç), logda veya hata yanıtına yazılmaz. Yalnızca Railway/GitHub Secrets.
-- Okunan sırlar (kodda doğrulandı): `JWT_SECRET`, `DATABASE_URL`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_QUERY_API_KEY`, `MEDIA_WATCH_WEBHOOK_KEY` (yoksa `WHATSAPP_QUERY_API_KEY`), `INSIGHTS_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `IYZICO_API_KEY`, `IYZICO_SECRET_KEY`, `GROQ_API_KEY`, `MINIMAX_API_KEY`, `BREVO_API_KEY`, `SMTP_*`.
+- Okunan sırlar (kodda doğrulandı): `JWT_SECRET`, `DATABASE_URL`, `MEDIA_WATCH_WEBHOOK_KEY` (yoksa eski `WHATSAPP_QUERY_API_KEY` değişkeni), `INSIGHTS_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `IYZICO_API_KEY`, `IYZICO_SECRET_KEY`, `GROQ_API_KEY`, `MINIMAX_API_KEY`, `BREVO_API_KEY`, `SMTP_*`.
 - Sır karşılaştırması sabit zamanlı yapılır: `config.safeEqualStr` (`timingSafeEqual`). `===` ile sır karşılaştırılmaz. Boş yapılandırılmış sır, boş istekle eşleşmemelidir (503/403).
 - Yeni env değişkeni eklenince `SECURITY_SETUP.md` ve `traktor_anayasasi` ortam tablosu güncellenir.
 - Kurulum kontrol listesi: `../../SECURITY_SETUP.md` (demo hesaplar, git geçmişi temizliği, n8n kimlik bilgileri).
@@ -255,8 +247,8 @@ DB gerektiren testler `TEST_DATABASE_URL` yoksa `SKIP` olur; **güvenlik değiş
 |--------------|-------------|
 | `tests/session-cookie.test.js` | httpOnly+SameSite çerez, `X-Web-Session` gövdeden token çıkarma, CSRF (başlık/Origin), Bearer muafiyeti, çıkış, bozuk çerez |
 | `tests/auth-matrix.test.js` | Rota envanterindeki her `authMiddleware` rotası anonime 401, `adminOnly` rotası brand_user'a 403, DB'de olmayan/pasif kullanıcı token'ı, rolün DB'den okunması |
-| `tests/security.test.js` | Temel: admin rotaları, giriş kilidi/genel 401, CORS, yabancı JWT, pasif admin, Stripe/WhatsApp webhook imzası, `sales-query` 503 |
-| `tests/security-regressions.test.js` | `isProduction`, WhatsApp GET boş token, media-watch IDOR (coverage/translate), admin kullanıcı oluşturma doğrulaması, deneme sayısı sızıntısı, üretimde `WHATSAPP_APP_SECRET` yoksa 503 |
+| `tests/security.test.js` | Temel: admin rotaları, giriş kilidi/genel 401, CORS, yabancı JWT, pasif admin, Stripe webhook imzası |
+| `tests/security-regressions.test.js` | `isProduction`, media-watch IDOR (coverage/translate), admin kullanıcı oluşturma doğrulaması, deneme sayısı sızıntısı, üretimde `WHATSAPP_APP_SECRET` yoksa 503 |
 | `tests/security-headers.test.js` | CSP zorunlu mod, CDN betiği/stili yok, `/vendor/` sunumu ve önbellek |
 | `tests/input-validation.test.js` | `SAFE_EMAIL`, `validateProfileText`, `isPrivateHost` (SSRF), kayıt girdi doğrulaması |
 | `tests/sql-guard.test.js` | `isSafeSql` (yazma/DDL, çoklu ifade, hassas tablo, fonksiyon/parantezli birleşim atlatmaları, meşru sorgular) |
@@ -268,7 +260,6 @@ DB gerektiren testler `TEST_DATABASE_URL` yoksa `SKIP` olur; **güvenlik değiş
 | `tests/invite-codes.test.js` | Davet kodu: tek kullanım, yarış, hash'li saklama, marka uyuşmazlığı, admin API |
 | `tests/email-verification.test.js` | Doğrulama zorunlu giriş, token ömrü/tek kullanım, resend genel yanıt ve limit |
 | `tests/password-reset.test.js` | Genel yanıt, hash'li token, tek kullanım, eski JWT iptali, limitler |
-| `tests/whatsapp-approval.test.js` | Onaylı numara kapısı, log maskeleme, admin onay/ret API'si |
 | `tests/response-cache.test.js` | Yanıt önbelleği kullanıcılar arası paylaşılmaz (yetki sızıntısı yok) |
 | `tests/route-inventory.test.js` | Tüm rota/ara katman tablosu anlık görüntüsü (yeni korumasız rota fark edilir) |
 | `tests/route-smoke.test.js`, `tests/empty-db.test.js` | Hiçbir GET rotası 5xx vermez (normal ve boş DB) |
@@ -309,7 +300,7 @@ DB gerektiren testler `TEST_DATABASE_URL` yoksa `SKIP` olur; **güvenlik değiş
 
 ## Yönetişim paneli (`/api/admin/governance/*`)
 - Tüm uçlar `authMiddleware` + `adminOnly`; herkese açık veri toplama ucu **yoktur** (eski sürümdeki tarayıcı telemetrisi uçları bilinçli olarak alınmadı: sahte veriyle doldurulabilir).
-- Mevcut tablolardan okur (`users`, `subscriptions`, `ai_usage_log`, `auth_audit`, `whatsapp_phones`, `invite_codes`); şifre/özet/gizli alanlar seçilmez.
+- Mevcut tablolardan okur (`users`, `subscriptions`, `ai_usage_log`, `auth_audit`, `invite_codes`); şifre/özet/gizli alanlar seçilmez.
 - Denetim kaydı: olay adı `^[a-z0-9_]{1,50}$` ile doğrulanır, `limit` en çok 100, imleç (`before`) tamsayı; kullanıcı aracısı 160 karaktere kısaltılır.
 - Ön yüz: sayfa `ADMIN_ONLY_PAGES`'tedir (marka kullanıcısı menüde görmez, adresle de giremez); tüm değerler kaçışlanır.
 

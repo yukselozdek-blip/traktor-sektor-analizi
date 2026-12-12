@@ -64,7 +64,7 @@ async function startServer({ env = {} } = {}) {
         ...env
     };
     // Dışarıdan gelebilecek ayarlar testi etkilemesin (env ile açıkça verilmedikçe)
-    for (const k of ['WHATSAPP_QUERY_API_KEY', 'WHATSAPP_APP_SECRET', 'STRIPE_WEBHOOK_SECRET']) {
+    for (const k of ['WHATSAPP_QUERY_API_KEY', 'STRIPE_WEBHOOK_SECRET']) {
         if (!(k in env)) delete childEnv[k];
     }
     const child = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });

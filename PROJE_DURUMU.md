@@ -53,7 +53,7 @@ Test durumu (2026-10-17, `npm test`, yerel Postgres ile): **274/274 yeşil**, 54
 ### A. Müşteri açısından kritik
 1. **2FA (TOTP)**: uygulama içi kullanıcılar için. Tasarım: kullanıcı ayarlardan açar; admin/superuser için zorunlu; kurtarma kodları; login akışında ikinci adım; `auth_audit` olayları; hız sınırı; testler. Kimlik anayasası güncellenir. *(Karar bekliyor, bkz. §4-3)*
 2. **E-fatura**: ödeme sonrası yasal fatura (sağlayıcı seçimi sonrası). `invoices` tablosunda `legal_invoice_pending`, `einvoice_pdf_url` alanları zaten var.
-3. **n8n servisi**: akışların güvenli ve sağlıklı çalışması, uygulamayla bağlantı (`RAILWAY_N8N_ARCHITECTURE.md`, `WHATSAPP_N8N_SETUP.md`).
+3. **n8n servisi**: akışların güvenli ve sağlıklı çalışması, uygulamayla bağlantı (`RAILWAY_N8N_ARCHITECTURE.md`; WhatsApp akışları 2026-12'de kaldırıldı).
 
 ### B. İşletme güvenilirliği
 4. **Yedek geri yükleme testi** (geçici DB'ye `scripts/restore-db.sh`; satır sayıları karşılaştırılır).
@@ -78,7 +78,7 @@ Test durumu (2026-10-17, `npm test`, yerel Postgres ile): **274/274 yeşil**, 54
 
 ## 6. Bilinen açık noktalar / riskler
 
-- WhatsApp webhook POST, debug uçları ve Google akışı **otomatik testle kapsanmıyor** (kod taşındı, davranış aynı).
+- Debug uçları ve Google akışı **otomatik testle kapsanmıyor** (kod taşındı, davranış aynı).
 - `run-now` ve `translate` (media-watch) başarılı yolları testlenmedi (köprü/AI çağrısı gerektirir).
 - Şu an canlıda **aktif ödeme yok**; Stripe/iyzico mock modda. Gerçek ödeme açılmadan önce: gerçek anahtarlar, webhook imza doğrulaması, e-fatura, `change-plan` canlı denemesi.
 - **Meta/WhatsApp callback adresleri eski Railway adresinde kayıtlı** (webhook, gizlilik, şartlar, veri silme). Eski adres açık tutulmalı; yeni alan adına taşıma ayrı, bilinçli bir iştir (Meta paneli + doğrulama belirteci birlikte güncellenir). Bkz. `skills/stratejikplan-whatsapp-sales-assistant/references/live-context.md`.

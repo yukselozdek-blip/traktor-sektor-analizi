@@ -22,7 +22,7 @@ describe('isProduction', () => {
 describe('yetki ve webhook regresyonları', { skip: SKIP_DB && SKIP_REASON }, () => {
     let s, brands, entPlanId;
     before(async () => {
-        s = await startServer({ env: { WHATSAPP_VERIFY_TOKEN: '', MEDIA_WATCH_WEBHOOK_KEY: 'mw-key-123' } });
+        s = await startServer({ env: { MEDIA_WATCH_WEBHOOK_KEY: 'mw-key-123' } });
         brands = (await s.pool.query('SELECT id FROM brands ORDER BY id LIMIT 2')).rows.map(r => r.id);
         entPlanId = (await s.pool.query(`SELECT id FROM subscription_plans WHERE slug = 'enterprise'`)).rows[0].id;
     });
@@ -35,11 +35,6 @@ describe('yetki ve webhook regresyonları', { skip: SKIP_DB && SKIP_REASON }, ()
                             VALUES ($1, $2, 'active', 'test', NOW(), NOW() + INTERVAL '30 days')`, [u.id, entPlanId]);
         return u;
     }
-
-    it('WhatsApp GET doğrulaması: boş yapılandırılmış token boş istekle eşleşmez (403)', async () => {
-        const r = await s.api('GET', '/api/public/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=&hub.challenge=123');
-        assert.equal(r.status, 403);
-    });
 
     it('media-watch/coverage: marka kullanıcısı başka markanın brand_id\'sini isteyemez', async () => {
         const [mine, other] = brands;
@@ -78,18 +73,5 @@ describe('yetki ve webhook regresyonları', { skip: SKIP_DB && SKIP_REASON }, ()
         const r = await s.api('POST', '/api/auth/login', { body: { email: u.email, password: 'Yanlis-Parola-1!' } });
         assert.equal(r.status, 401);
         assert.equal(r.json.attempts_left, undefined);
-    });
-});
-
-describe('üretim modu: WhatsApp webhook imza anahtarı yoksa reddedilir', { skip: SKIP_DB && SKIP_REASON }, () => {
-    let s;
-    before(async () => { s = await startServer({ env: { NODE_ENV: 'production', JWT_SECRET: 'prod-secret-1234567890abcdef', WHATSAPP_VERIFY_TOKEN: 'v-token' } }); });
-    after(async () => { if (s) await s.stop(); });
-    it('POST 503; GET doğrulaması doğru token ile düz metin challenge döner', async () => {
-        const post = await s.api('POST', '/api/public/whatsapp/webhook', { body: { entry: [] } });
-        assert.equal(post.status, 503);
-        const ok = await s.api('GET', '/api/public/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=v-token&hub.challenge=%3Cscript%3E1');
-        assert.equal(ok.status, 200);
-        assert.match(ok.headers.get('content-type'), /text\/plain/);
     });
 });

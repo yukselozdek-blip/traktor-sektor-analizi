@@ -177,7 +177,8 @@ module.exports = function registerVoiceAssistant(app, ctx) {
         }
         return { audio: await providers.speak(cfg.voiceKey, text, cfg.ttsVoice), mime: 'audio/mpeg' };
     }
-    const featureGate = () => requireFeature('ai_insights', 'ai_insights_limited');
+    // Sesli sohbet yalnızca Enterprise pakette (voice_assistant). Yazılı yapay zekâ (ai_insights*) tek başına yetmez.
+    const featureGate = () => requireFeature('voice_assistant');
 
     // ---------- bellek içi oturumlar (kullanıcıya özel, kimlik sunucuda türetilir) ----------
     const sessions = new Map(); // userId -> { ts, history: [{ role, text }] }

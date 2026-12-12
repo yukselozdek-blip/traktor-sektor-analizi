@@ -405,7 +405,7 @@ describe('MiniMax seslendirme rotaları (sahte sağlayıcı, DB gerektirmez)', (
 });
 
 describe('sesli asistan uçları', { skip: SKIP_DB && SKIP_REASON }, () => {
-    let s, planAi, planNo, admin, viewer;
+    let s, planAi, planTextAi, planNo, admin, viewer;
     const FAKE_KEY = 'test-only-not-a-real-key-WXYZ9876';
 
     before(async () => {
@@ -413,7 +413,8 @@ describe('sesli asistan uçları', { skip: SKIP_DB && SKIP_REASON }, () => {
         const mk = async (slug, feats) => (await s.pool.query(
             `INSERT INTO subscription_plans (name, slug, price_monthly, plan_limits, feature_keys) VALUES ($1,$1,0,$2::jsonb,$3::jsonb) RETURNING id`,
             [slug, JSON.stringify({ ai_queries_monthly: 5 }), JSON.stringify(feats)])).rows[0].id;
-        planAi = await mk('va-ai', ['ai_insights']);
+        planAi = await mk('va-ai', ['ai_insights', 'voice_assistant']);
+        planTextAi = await mk('va-text-ai', ['ai_insights', 'ai_insights_limited']);
         planNo = await mk('va-none', ['dashboard']);
         admin = await s.createUserWithToken({ role: 'admin' });
         viewer = await s.createUserWithToken({ role: 'admin' });
@@ -436,6 +437,13 @@ describe('sesli asistan uçları', { skip: SKIP_DB && SKIP_REASON }, () => {
         const u = await userOn(planNo);
         const r = await ask(u, { text: 'merhaba' });
         assert.ok([402, 403].includes(r.status), String(r.status));
+    });
+
+    it('sesli sohbet yalnızca Enterprise: yazılı AI olan ama voice_assistant olmayan pakette 402', async () => {
+        const u = await userOn(planTextAi);
+        assert.equal((await ask(u, { text: 'merhaba' })).status, 402);
+        assert.equal((await s.api('GET', '/api/voice/config', { token: u.token })).status, 402);
+        assert.equal((await s.api('POST', '/api/voice/live/session', { token: u.token, body: {} })).status, 402);
     });
 
     it('doğrulama: metin olmayan / boş / çok uzun soru 400', async () => {

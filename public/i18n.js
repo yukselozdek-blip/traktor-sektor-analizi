@@ -18,7 +18,7 @@
         en: { label: 'English', short: 'EN', locale: 'en-US', html: 'en' },
         zh: { label: '中文', short: '中文', locale: 'zh-CN', html: 'zh-CN' }
     };
-    var DICT_VERSION = '1';
+    var DICT_VERSION = '2';
 
     function readStored() {
         try { return localStorage.getItem(STORAGE_KEY); } catch (e) { return null; }

@@ -1,11 +1,11 @@
 ---
 name: Abonelik ve Ödeme Anayasası
-description: Traktör Sektör Analizi platformunun 3 katmanlı abonelik (Starter/Growth/Enterprise), kapsam (rakip sayısı + tarihsel ay limiti) gating, AI sorgu kotası, WhatsApp telefon yönetimi (Enterprise), 3 ödeme sağlayıcısı (Stripe/iyzico/Banka), makbuz modu (şirketsiz başlangıç) → e-fatura geçişi, kullanım sayaçları, anomali tespiti ve "İlk Ay ₺1" promosyon mimarisini tanımlar. Yeni feature, fiyat değişimi, plan ekleme veya provider entegrasyonu yapılırken bu doküman tek otoritedir. Hiçbir yerde "haftalık rapor" gibi TÜİK aylık ritmiyle çelişen vaatler kullanılmaz.
+description: Traktör Sektör Analizi platformunun 3 katmanlı abonelik (Starter/Growth/Enterprise), kapsam (rakip sayısı + tarihsel ay limiti) gating, AI sorgu kotası, sesli sohbet (yalnızca Enterprise), 3 ödeme sağlayıcısı (Stripe/iyzico/Banka), makbuz modu (şirketsiz başlangıç) → e-fatura geçişi, kullanım sayaçları, anomali tespiti ve "İlk Ay ₺1" promosyon mimarisini tanımlar. Yeni feature, fiyat değişimi, plan ekleme veya provider entegrasyonu yapılırken bu doküman tek otoritedir. Hiçbir yerde "haftalık rapor" gibi TÜİK aylık ritmiyle çelişen vaatler kullanılmaz.
 ---
 
 # ABONELİK VE ÖDEME ANAYASASI
 
-> Bu doküman platformun ticari katmanını tanımlar: **kim ne görür, kim ne öder, ne zaman aktive olur, AI'ı nasıl kullanır, WhatsApp'tan nasıl sorgular, faturayı nasıl alır.**
+> Bu doküman platformun ticari katmanını tanımlar: **kim ne görür, kim ne öder, ne zaman aktive olur, AI'ı ve sesli sohbeti nasıl kullanır, faturayı nasıl alır.**
 
 İlgili eş anayasalar:
 - `../traktor_anayasasi/SKILL.md`
@@ -20,17 +20,20 @@ description: Traktör Sektör Analizi platformunun 3 katmanlı abonelik (Starter
 
 | Plan | Slug | Tier | Aylık | Yıllık | Persona | Kapsam |
 |------|------|------|-------|--------|---------|--------|
-| **Starter** | `starter` | 1 | ₺990 | ₺9.990 | Bayi, küçük distribütör | Kendi marka, son 12 ay, 50 satır export/ay |
-| **Growth** | `growth` | 2 | ₺2.990 | ₺29.990 | Marka pazarlama / strateji | + 5 rakip, son 36 ay, sınırsız export, **AI 50 sorgu/ay** |
-| **Enterprise** | `enterprise` | 3 | ₺9.990 | ₺99.990 | Marka GM, distribütör grup CFO | + Sınırsız rakip, tüm geçmiş, **sınırsız AI**, **WhatsApp 3 hat**, API 10K/ay |
+| **Starter** | `starter` | 1 | $29 | $290 | Bayi, danışman, pazarı izleyen | Yüzeysel: genel pano, harita, marka/HP özeti, model kataloğu, son 12 ay, export yok, 1 kullanıcı |
+| **Growth** | `growth` | 2 | $149 | $1.490 | Marka pazarlama / strateji | + il, HP detay, satış analizi, 5 rakip, karşılaştırmalar, son 36 ay, sınırsız export, **yazılı AI 100 soru/ay**, 5 kullanıcı |
+| **Enterprise** | `enterprise` | 3 | $499 | $4.990 | Marka GM, distribütör grup CFO | + **sesli sohbet (yalnızca bu pakette)**, sınırsız rakip, tüm geçmiş, sınırsız yazılı AI, API 10K/ay, 25 kullanıcı |
 
-**KDV %20 dahil** sergilenir (Türkiye KOBİ/B2B beklentisi).
-Yıllık plan = aylık × 10 (yaklaşık 2,4 ay hediye / %17 indirim).
+Fiyatlar **ABD doları (USD)** cinsindendir (2026-12 revizyonu; önceki TRY fiyatlar ₺990/₺2.990/₺9.990 idi).
+**KDV gösterimi:** USD fiyatların KDV dahil mi hariç mi sergileneceği sahibin kararını bekliyor (TRY döneminde KDV dahil sergileniyordu).
+Yıllık plan = aylık × 10 (2 ay hediye).
+Mevcut Stripe abonelikleri kendi eski fiyatıyla yenilenir (checkout satır içi `price_data` kullanır); yeni fiyat yalnızca yeni ödemelerde geçerlidir.
+Referans (2026-12): Similarweb Starter $149/ay, Professional $399/ay; Semrush Pro $139,95, Guru $249,95, Business $499,95/ay; Statista Starter $199, Personal $649, Professional $1.399.
 
 ### 1.1 Plan Limit Şeması (`plan_limits` JSONB)
 ```json
 { "max_rivals": 5, "history_months": 36, "ai_queries_monthly": 50,
-  "export_rows_monthly": -1, "api_requests_monthly": 0, "whatsapp_phones": 0 }
+  "export_rows_monthly": -1, "api_requests_monthly": 0 }
 ```
 - `-1` = sınırsız
 - `0` = pakette yok
@@ -41,9 +44,12 @@ Yıllık plan = aylık × 10 (yaklaşık 2,4 ay hediye / %17 indirim).
 ## 2. FEATURE KEY VE KAPSAM GATING (İKİ KATMANLI)
 
 ### 2.1 Feature Keys (özellik var/yok)
-- `dashboard_basic`, `map_basic`, `historical_basic`, `province_basic`, `model_catalog`, `hp_segment_basic`, `brand_summary`, `export_limited` (Starter)
-- `competitor_analysis`, `brand_compare`, `model_compare`, `province_top_brand`, `model_region_analysis`, `media_watch`, `export_basic`, `weather_data`, `tarmakbir_view`, `historical_extended`, `ai_insights_limited` (Growth)
-- `ai_insights`, `ai_forecast`, `ai_brief`, `automation_roadmap`, `whatsapp_query`, `priority_support`, `api_access`, `custom_reports`, `scheduled_exports`, `historical_full`, `unlimited_competitors`, `province_diff_alerts` (Enterprise)
+- `dashboard_basic`, `map_basic`, `historical_basic`, `brand_summary`, `hp_segment_basic`, `model_catalog` (Starter)
+- `province_basic`, `hp_segment_detail`, `sales_analysis`, `competitor_analysis`, `brand_compare`, `model_compare`, `province_top_brand`, `model_region_analysis`, `media_watch`, `export_basic`, `weather_data`, `tarmakbir_view`, `historical_extended`, `ai_insights_limited` (Growth)
+- `voice_assistant`, `ai_insights`, `ai_forecast`, `ai_brief`, `automation_roadmap`, `priority_support`, `api_access`, `custom_reports`, `scheduled_exports`, `historical_full`, `unlimited_competitors`, `province_diff_alerts` (Enterprise)
+
+Sesli sohbet uçları (`/api/voice/*`) `requireFeature('voice_assistant')` ile korunur; yazılı AI anahtarı (`ai_insights*`) sesli sohbet için yetmez. Yönetici her şeyi görür; paket önizlemesindeyse önizlenen paketin anahtarlarına göre davranılır.
+Önyüz sayfa kapıları (`PAGE_FEATURE_GATES`): `province`→`province_basic`, `sales`→`sales_analysis`, `regional-index`→`province_top_brand`, `tarmakbir*`→`tarmakbir_view`, `voice`→`voice_assistant`.
 
 Cumulative: Growth = Starter + Growth, Enterprise = Starter + Growth + Enterprise.
 
@@ -137,28 +143,9 @@ Her ödeme anında müşterinin VKN/Vergi Dairesi/Adres bilgileri `invoices` sat
 
 ---
 
-## 5. WHATSAPP KANALI (Sadece Enterprise)
+## 5. WHATSAPP KANALI — KALDIRILDI (2026-12)
 
-### 5.1 Mimari
-- `whatsapp_phones` tablosu kullanıcı başına 3 telefon (E.164 format: `+905321234567`).
-- Yeni telefon eklenince `admin_approved = false` (`approval: 'pending'`) — admin onaylamadan asistan o numaraya **cevap vermez** (onaylı numara kapısı: `src/lib/whatsapp-approval.js`). Mevcut numaralar migration `007`'de onaysız sayıldı; admin yeniden onaylar.
-- WhatsApp Business API webhook gelince:
-  1. İmza doğrulanır (`WHATSAPP_APP_SECRET`; üretimde zorunlu).
-  2. `from` numarası normalize edilip `whatsapp_phones` ile eşleştirilir; **onay + aktif numara + aktif kullanıcı + doğrulanmış e-posta + (admin değilse) planda `whatsapp_phones` > 0 + active/trialing abonelik** yoksa sessizce yok sayılır.
-  3. Sorgu işlenir (SQL-backed cevap).
-  4. Cevap WhatsApp'tan döner.
-- Not: webhook yolunda `requireAiQuota` çağrısı yoktur; "AI ile zenginleştirilirse kota" ifadesi kodda doğrulanmadı.
-
-### 5.2 Endpoint'ler
-- `GET /api/billing/whatsapp` — kullanıcının hatları
-- `POST /api/billing/whatsapp` — telefon ekle (admin onayı bekler)
-- `DELETE /api/billing/whatsapp/:id` — telefon sil
-- `POST /api/billing/whatsapp/:id/approve` — admin onay (eski yol)
-- `GET /api/admin/whatsapp-phones?status=pending|approved` — admin onay kuyruğu (numara `phone_masked` ile maskeli listelenir)
-- `POST /api/admin/whatsapp-phones/:id/approve`, `POST /api/admin/whatsapp-phones/:id/reject` — onay / ret
-
-### 5.3 Sorgu Sayacı
-Her WA sorgusu `usage_meters.whatsapp_query_count` artar; sınır yok ama analitik için tutulur.
+WhatsApp sorgu kanalı uygulamadan kaldırıldı: webhook, n8n sorgu ucu, telefon yönetimi uçları, admin onay kuyruğu ve `whatsapp_query` özellik bayrağı silindi. `whatsapp_phones` tablosu ve kayıtları veri kaybı olmasın diye veritabanında bırakıldı; uygulama artık okumaz. Verinizle konuşma ihtiyacı Enterprise paketindeki sesli sohbetle karşılanır.
 
 ---
 
@@ -186,7 +173,6 @@ Marka karşılaştırma, medya radarı gibi sayfalarda yalnızca `rivals_selecti
 | `ai_tokens_used` | token | aylık | analitik (limit yok) |
 | `export_rows_count` | satır | aylık | `plan_limits.export_rows_monthly` |
 | `api_request_count` | istek | aylık | `plan_limits.api_requests_monthly` |
-| `whatsapp_query_count` | sorgu | aylık | analitik (limit yok) |
 | `anomaly_flags` | sayı | aylık | sadece izleme |
 
 Sayaçlar `getCurrentMonthMeter(userId)` upsert pattern'i ile her API çağrısında güvenle güncellenir.
@@ -262,7 +248,7 @@ INSERT INTO subscriptions (..., first_month_promo_price) VALUES (..., $X)
 ## 11. UI / UX STANDARTLARI
 
 ### 11.1 Subscription Sayfası
-- **Kullanım Kartı** (üstte): AI/export/API/WhatsApp sayaçları, kritik durumda kırmızı.
+- **Kullanım Kartı** (üstte): AI/export/API sayaçları, kritik durumda kırmızı.
 - **3 Plan Kartı**: Growth ortada **EN POPÜLER** rozetiyle, Starter solda, Enterprise sağda.
 - **Period Switch**: aylık ↔ yıllık (yaklaşık 2,4 ay hediye notu).
 - **Provider Seçimi**: Stripe / iyzico / Banka — `is-mock` flag'iyle sandbox göstergesi.
@@ -292,11 +278,6 @@ INSERT INTO subscriptions (..., first_month_promo_price) VALUES (..., $X)
 | `/api/billing/cancel` | POST | auth | Dönem sonunda iptal |
 | `/api/billing/invoices` | GET | auth | Fatura geçmişi |
 | `/api/billing/rivals` | GET / PUT | auth | Rakip seçimi yönetimi |
-| `/api/billing/whatsapp` | GET / POST | auth | Telefon listesi / ekleme |
-| `/api/billing/whatsapp/:id` | DELETE | auth | Telefon sil |
-| `/api/billing/whatsapp/:id/approve` | POST | adminOnly | Admin onayı (eski yol) |
-| `/api/admin/whatsapp-phones` | GET | adminOnly | Onay kuyruğu (maskeli numara) |
-| `/api/admin/whatsapp-phones/:id/approve` / `.../reject` | POST | adminOnly | Numara onay / ret |
 | `/api/billing/webhook/stripe` | POST | imza | Stripe |
 | `/api/billing/webhook/iyzico` | POST | imza | iyzico |
 | `/api/billing/bank-confirm` | POST | adminOnly | Havale onay |
@@ -334,17 +315,16 @@ INSERT INTO subscriptions (..., first_month_promo_price) VALUES (..., $X)
 ## 15. SAYISAL TARGET (FİNANSÇI BAKIŞI)
 
 İlk 6 ay hedef portföy:
-- 100 Starter → ₺99K MRR
-- 50 Growth → ₺149K MRR
-- 10 Enterprise → ₺99K MRR
-- **Toplam: ~₺347K MRR** = ~₺4,2M ARR
+- 100 Starter → $2.900 MRR
+- 50 Growth → $7.450 MRR
+- 10 Enterprise → $4.990 MRR
+- **Toplam: ~$15.340 MRR** = ~$184K ARR
 
 Maliyet kalemleri:
 - Iyzico/Stripe komisyonu: %2,5-3,5
 - AI token (Groq): aylık ~₺3K-8K (Enterprise sayısına bağlı)
 - Railway/sunucu: aylık ~₺2K-5K
 - Mali müşavir + KDV: aylık ~₺3K
-- WhatsApp Business API: aylık ~₺500-1K
 
 **Net marj hedefi: %75-82** (SaaS sektör ortalaması).
 

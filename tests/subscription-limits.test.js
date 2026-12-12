@@ -13,7 +13,7 @@ describe('abonelik limitleri (pending/active/süresi dolmuş)', { skip: SKIP_DB 
         planId = (await s.pool.query(
             `INSERT INTO subscription_plans (name, slug, price_monthly, plan_limits, feature_keys)
              VALUES ('Limit Test', 'limit-test', 0, $1::jsonb, $2::jsonb) RETURNING id`,
-            [JSON.stringify({ max_rivals: 2, history_months: 12, ai_queries_monthly: 5, export_rows_monthly: 10, api_requests_monthly: 0, whatsapp_phones: 1 }),
+            [JSON.stringify({ max_rivals: 2, history_months: 12, ai_queries_monthly: 5, export_rows_monthly: 10, api_requests_monthly: 0 }),
              JSON.stringify(['ai_insights'])]
         )).rows[0].id;
         brands = (await s.pool.query('SELECT id FROM brands ORDER BY id LIMIT 5')).rows.map(r => r.id);
@@ -46,7 +46,7 @@ describe('abonelik limitleri (pending/active/süresi dolmuş)', { skip: SKIP_DB 
         const u = await userWithSub('pending', 'NULL');
         const r = await usage(u);
         assert.equal(r.status, 200, r.text);
-        for (const k of ['max_rivals', 'history_months', 'ai_queries_monthly', 'export_rows_monthly', 'whatsapp_phones']) {
+        for (const k of ['max_rivals', 'history_months', 'ai_queries_monthly', 'export_rows_monthly']) {
             assert.equal(r.json.limits[k], 0, k);
         }
         const f = await insights(u);

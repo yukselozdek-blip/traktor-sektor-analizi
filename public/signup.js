@@ -23,7 +23,7 @@ function renderPlans(plans) {
             <div class="plan-card" data-slug="${escapeHtml(p.slug)}" data-on-click="selectPlan(this.dataset.slug)">
                 <div class="plan-tier">Tier ${p.tier_rank || 1}</div>
                 <div class="plan-name">${escapeHtml(p.name)}</div>
-                <div class="plan-price">₺${formatNumber(p.price_monthly)}<small>/ay</small></div>
+                <div class="plan-price">${formatPlanPrice(p)}<small>/ay</small></div>
                 <div class="plan-desc">${escapeHtml(p.description || '')}</div>
                 <ul class="plan-features">
                     ${features.slice(0, 5).map(f => `<li><i class="fas fa-check"></i><span>${escapeHtml(f)}</span></li>`).join('')}
@@ -50,8 +50,12 @@ function selectPlan(slug) {
         el.classList.toggle('is-active', el.dataset.slug === slug);
     });
     const plan = allPlans.find(p => p.slug === slug);
-    document.getElementById('selectedPlanLabel').value = plan ? `${plan.name} — ₺${formatNumber(plan.price_monthly)}/ay` : '';
+    document.getElementById('selectedPlanLabel').value = plan ? `${plan.name} — ${formatPlanPrice(plan)}/ay` : '';
     document.getElementById('btnSignup').disabled = !slug;
+}
+
+function formatPlanPrice(p) {
+    return String(p.currency || 'USD').toUpperCase() === 'TRY' ? '₺' + formatNumber(p.price_monthly) : '$' + formatNumber(p.price_monthly);
 }
 
 function escapeHtml(str) {

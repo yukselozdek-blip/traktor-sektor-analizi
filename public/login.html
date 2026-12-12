@@ -14,7 +14,7 @@
     <link href="/vendor/fonts/fonts.css" rel="stylesheet">
     <link rel="stylesheet" href="/vendor/fontawesome/css/all.min.css">
     <script src="/inline-actions.js?v=1.0"></script>
-    <script src="/i18n.js?v=1.0"></script>
+    <script src="/i18n.js?v=1.1"></script>
     <script src="https://accounts.google.com/gsi/client" async defer></script>
     <style>
         :root {
@@ -584,94 +584,91 @@
 
             <div class="preview-toolbar">
                 <button class="preview-tab is-active tier-1" data-preview="starter" data-on-click="showPreview('starter')">
-                    <strong>STARTER</strong><small>₺990 / ay</small>
+                    <strong>STARTER</strong><small>$29 / ay</small>
                 </button>
                 <button class="preview-tab tier-2" data-preview="growth" data-on-click="showPreview('growth')">
-                    <strong>GROWTH</strong><small>₺2.990 / ay</small>
+                    <strong>GROWTH</strong><small>$149 / ay</small>
                 </button>
                 <button class="preview-tab tier-3" data-preview="enterprise" data-on-click="showPreview('enterprise')">
-                    <strong>ENTERPRISE</strong><small>₺9.990 / ay</small>
+                    <strong>ENTERPRISE</strong><small>$499 / ay</small>
                 </button>
             </div>
 
             <!-- STARTER -->
             <div class="preview-content is-active" id="preview-starter">
                 <div class="preview-price">
-                    <strong>₺990</strong><span>/ ay</span>
-                    <small>yıllık ödeme — 2,4 ay hediye</small>
+                    <strong>$29</strong><span>/ ay</span>
+                    <small>yıllık ödemede 2 ay hediye ($290 / yıl)</small>
                 </div>
-                <p style="font-size: 13px; color: #cbd5e1;">Bayi ve küçük distribütörler için: kendi markanızın temel saha verisi tek panoda.</p>
+                <p style="font-size: 13px; color: #cbd5e1;">Pazarı takip etmek isteyen bayi ve danışmanlar için: genel tabloyu tek bakışta görün.</p>
                 <div class="preview-screens">
-                    <div class="preview-screen"><i class="fas fa-chart-pie"></i>Dashboard</div>
+                    <div class="preview-screen"><i class="fas fa-chart-pie"></i>Pazar Panosu</div>
                     <div class="preview-screen"><i class="fas fa-map"></i>Türkiye Haritası</div>
                     <div class="preview-screen"><i class="fas fa-tractor"></i>Model Kataloğu</div>
-                    <div class="preview-screen is-locked"><i class="fas fa-lock"></i>Rakip Analizi</div>
-                    <div class="preview-screen is-locked"><i class="fas fa-lock"></i>AI Öngörüler</div>
-                    <div class="preview-screen is-locked"><i class="fas fa-lock"></i>WhatsApp</div>
+                    <div class="preview-screen is-locked"><i class="fas fa-lock"></i>İl ve Rakip Analizi</div>
+                    <div class="preview-screen is-locked"><i class="fas fa-lock"></i>Yapay Zekâ</div>
+                    <div class="preview-screen is-locked"><i class="fas fa-lock"></i>Sesli Sohbet</div>
                 </div>
                 <ul class="preview-features">
-                    <li><i class="fas fa-check"></i><span>Kendi marka satış + pazar payı</span></li>
-                    <li><i class="fas fa-check"></i><span>İl analizi + harita</span></li>
+                    <li><i class="fas fa-check"></i><span>Genel pazar panosu ve marka sıralaması</span></li>
+                    <li><i class="fas fa-check"></i><span>Haritada il yoğunluğu</span></li>
+                    <li><i class="fas fa-check"></i><span>Marka özeti, HP özeti, model kataloğu</span></li>
                     <li><i class="fas fa-check"></i><span>Son 12 ay tarihsel veri</span></li>
-                    <li><i class="fas fa-check"></i><span>HP segment dağılımı</span></li>
-                    <li><i class="fas fa-check"></i><span>50 satır export / ay</span></li>
-                    <li><i class="fas fa-check"></i><span>2 kullanıcı koltuğu</span></li>
-                    <li class="is-disabled"><i class="fas fa-times"></i><span>Rakip analizi</span></li>
-                    <li class="is-disabled"><i class="fas fa-times"></i><span>AI Öngörüler</span></li>
+                    <li><i class="fas fa-check"></i><span>1 kullanıcı</span></li>
+                    <li class="is-disabled"><i class="fas fa-times"></i><span>İl, satış ve rakip analizi</span></li>
+                    <li class="is-disabled"><i class="fas fa-times"></i><span>Yapay zekâ ve dışa aktarma</span></li>
                 </ul>
             </div>
 
             <!-- GROWTH -->
             <div class="preview-content" id="preview-growth">
                 <div class="preview-price">
-                    <strong>₺2.990</strong><span>/ ay</span>
-                    <small>en popüler · 2,4 ay hediye</small>
+                    <strong>$149</strong><span>/ ay</span>
+                    <small>en popüler · $1.490 / yıl</small>
                 </div>
-                <p style="font-size: 13px; color: #cbd5e1;">Marka pazarlama ve strateji birimi: rakip baskısı, AI öngörüler ve medya radarı.</p>
+                <p style="font-size: 13px; color: #cbd5e1;">Marka pazarlama ve strateji ekipleri için: il, model ve rakip düzeyinde derin analiz.</p>
                 <div class="preview-screens">
-                    <div class="preview-screen"><i class="fas fa-chart-pie"></i>Dashboard</div>
+                    <div class="preview-screen"><i class="fas fa-location-dot"></i>İl Analizi</div>
                     <div class="preview-screen"><i class="fas fa-users"></i>Rakip Analizi</div>
-                    <div class="preview-screen"><i class="fas fa-exchange-alt"></i>Marka Karşılaştırma</div>
+                    <div class="preview-screen"><i class="fas fa-exchange-alt"></i>Karşılaştırma</div>
                     <div class="preview-screen"><i class="fas fa-satellite-dish"></i>Medya Radarı</div>
-                    <div class="preview-screen"><i class="fas fa-robot"></i>AI Öngörüler</div>
-                    <div class="preview-screen is-locked"><i class="fas fa-lock"></i>WhatsApp</div>
+                    <div class="preview-screen"><i class="fas fa-robot"></i>Yazılı Asistan</div>
+                    <div class="preview-screen is-locked"><i class="fas fa-lock"></i>Sesli Sohbet</div>
                 </div>
                 <ul class="preview-features">
                     <li><i class="fas fa-check"></i><span>Tüm Starter özellikleri</span></li>
+                    <li><i class="fas fa-check"></i><span>İl, HP detay ve satış analizi</span></li>
                     <li><i class="fas fa-check"></i><span>Rakip analizi (5 rakip)</span></li>
-                    <li><i class="fas fa-check"></i><span>Marka + Model karşılaştırma</span></li>
-                    <li><i class="fas fa-check"></i><span>Marka Medya Radarı</span></li>
-                    <li><i class="fas fa-check"></i><span>İklim Komuta Merkezi</span></li>
-                    <li><i class="fas fa-check"></i><span>AI Öngörüler (50 sorgu/ay)</span></li>
-                    <li><i class="fas fa-check"></i><span>Son 36 ay veri</span></li>
-                    <li><i class="fas fa-check"></i><span>8 kullanıcı koltuğu</span></li>
+                    <li><i class="fas fa-check"></i><span>Marka ve model karşılaştırma</span></li>
+                    <li><i class="fas fa-check"></i><span>Yazılı yapay zekâ (ayda 100 soru)</span></li>
+                    <li><i class="fas fa-check"></i><span>Sınırsız dışa aktarma, son 36 ay</span></li>
+                    <li><i class="fas fa-check"></i><span>5 kullanıcı</span></li>
                 </ul>
             </div>
 
             <!-- ENTERPRISE -->
             <div class="preview-content" id="preview-enterprise">
                 <div class="preview-price">
-                    <strong>₺9.990</strong><span>/ ay</span>
-                    <small>full enterprise · API + WhatsApp</small>
+                    <strong>$499</strong><span>/ ay</span>
+                    <small>sesli sohbet · API · $4.990 / yıl</small>
                 </div>
-                <p style="font-size: 13px; color: #cbd5e1;">Marka GM, distribütör grup CFO: sınırsız rakip, AI savaş odası, WhatsApp + API.</p>
+                <p style="font-size: 13px; color: #cbd5e1;">Yönetim ekipleri için: verinizle konuşun, sınırsız kapsam ve API.</p>
                 <div class="preview-screens">
+                    <div class="preview-screen"><i class="fas fa-microphone"></i>Sesli Sohbet</div>
+                    <div class="preview-screen"><i class="fas fa-brain"></i>Sınırsız Yapay Zekâ</div>
                     <div class="preview-screen"><i class="fas fa-infinity"></i>Sınırsız Rakip</div>
-                    <div class="preview-screen"><i class="fas fa-brain"></i>AI Sınırsız</div>
-                    <div class="preview-screen"><i class="fab fa-whatsapp"></i>WhatsApp 3 Hat</div>
                     <div class="preview-screen"><i class="fas fa-code"></i>API 10K/ay</div>
-                    <div class="preview-screen"><i class="fas fa-chart-line"></i>12A Tahmin</div>
-                    <div class="preview-screen"><i class="fas fa-headset"></i>4sa SLA</div>
+                    <div class="preview-screen"><i class="fas fa-chart-line"></i>Tahmin</div>
+                    <div class="preview-screen"><i class="fas fa-headset"></i>4 saat destek</div>
                 </div>
                 <ul class="preview-features">
                     <li><i class="fas fa-check"></i><span>Tüm Growth özellikleri</span></li>
-                    <li><i class="fas fa-check"></i><span>Sınırsız rakip görünürlüğü</span></li>
-                    <li><i class="fas fa-check"></i><span>Sınırsız AI Öngörüler</span></li>
-                    <li><i class="fas fa-check"></i><span>WhatsApp 3 telefon hattı</span></li>
-                    <li><i class="fas fa-check"></i><span>API erişimi (10K/ay)</span></li>
-                    <li><i class="fas fa-check"></i><span>12 ay + uzun vade tahmin</span></li>
-                    <li><i class="fas fa-check"></i><span>Otomasyon yol haritası</span></li>
-                    <li><i class="fas fa-check"></i><span>Tüm tarihsel veri + erken erişim</span></li>
+                    <li><i class="fas fa-check"></i><span>Sesli sohbet: verinizle konuşun</span></li>
+                    <li><i class="fas fa-check"></i><span>Sınırsız yazılı yapay zekâ</span></li>
+                    <li><i class="fas fa-check"></i><span>Sınırsız rakip, tüm tarihsel veri</span></li>
+                    <li><i class="fas fa-check"></i><span>API erişimi (ayda 10.000 istek)</span></li>
+                    <li><i class="fas fa-check"></i><span>Zamanlanmış raporlar ve alarmlar</span></li>
+                    <li><i class="fas fa-check"></i><span>25 kullanıcı, öncelikli destek</span></li>
                 </ul>
             </div>
 
@@ -791,9 +788,9 @@
                     <div class="field">
                         <label>Plan</label>
                         <select name="plan_slug" id="signupPlan" required data-on-change="syncPreview(this.value)">
-                            <option value="starter">Starter — ₺990 / ay</option>
-                            <option value="growth" selected>Growth — ₺2.990 / ay (en popüler)</option>
-                            <option value="enterprise">Enterprise — ₺9.990 / ay</option>
+                            <option value="starter">Starter — $29 / ay</option>
+                            <option value="growth" selected>Growth — $149 / ay (en popüler)</option>
+                            <option value="enterprise">Enterprise — $499 / ay</option>
                         </select>
                     </div>
                     <button type="button" class="btn-primary" data-on-click="wizardNext(1)"><i class="fas fa-arrow-right"></i> Devam et</button>
@@ -917,7 +914,7 @@
     </div>
 
     <script src="/vendor/qrcode.js"></script>
-    <script src="/api_v3.js?v=6.2-mfa"></script>
+    <script src="/api_v3.js?v=6.3-no-wa"></script>
     <script src="/login.js?v=1.2"></script>
     <script src="/a11y.js?v=1.5"></script>
 </body>

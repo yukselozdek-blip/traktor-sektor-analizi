@@ -70,7 +70,6 @@ description: Traktör Sektör Analizi deposunda kalite kapıları (npm test, lin
 | `session-cookie.test.js` | 9 | Çerez oturumu + CSRF |
 | `sql-guard.test.js` | 7 | `isSafeSql` allow-list'leri |
 | `subscription-limits.test.js` | 11 | active/trialing/pending/süresi dolmuş limitleri, rakip seçimi |
-| `whatsapp-approval.test.js` | 8 | Onaylı numara kapısı, log maskeleme, admin API |
 
 `tests/helpers.js`: `startServer({ env })` geçici DB + sunucu başlatır; `createUser`, `createUserWithToken`, `createInvite`, `api`, `pool`, `logs()` döner. Yeni entegrasyon testi bu yardımcıları kullanır, kendi sunucu başlatma kodunu yazmaz.
 

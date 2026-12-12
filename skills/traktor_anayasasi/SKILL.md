@@ -12,7 +12,7 @@ description: Türkiye Traktör Sektör Analizi uygulamasına (Node.js, PostgreSQ
 - SQL, import, dashboard, raporlama ve veri eslestirme islerinde hangi bilginin `teknik_veri`, `tuik_veri`, `sales_data` veya `sales_view` tablosundan gelecegini bu anayasa ile veri sozlugu birlikte belirler.
 - Projeyi her seferinde yeniden anlatmak yerine bu skill ve veri sozlugu skill'i sabit giris dokumani olarak kabul edilmelidir.
 - **Ana dizin / indeks — diğer anayasalar (işe göre oku):**
-  - Güvenlik (oturum, CSP, XSS, SQL, ödeme/webhook, WhatsApp, IDOR, kontrol listesi): `../guvenlik-anayasasi/SKILL.md`
+  - Güvenlik (oturum, CSP, XSS, SQL, ödeme/webhook, IDOR, kontrol listesi): `../guvenlik-anayasasi/SKILL.md`
   - Erişilebilirlik, kontrast, mobil, marka renkli zeminde okunur yazı, e2e denetimleri: `../erisilebilirlik-tasarim-anayasasi/SKILL.md`
   - Test, CI, migration, rota envanteri, `server.js` bölme, yedek/yük testi, **çok ajanlı çalışma protokolü**: `../kalite-ve-ajan-koordinasyon-anayasasi/SKILL.md`
   - Kimlik/kayıt/oturum: `../kimlik-dogrulama-anayasasi/SKILL.md`; abonelik/ödeme/AI kotası: `../abonelik-odeme-anayasasi/SKILL.md`; medya takip: `../medya-takip-anayasasi/SKILL.md`; WhatsApp asistanı: `../stratejikplan-whatsapp-sales-assistant/SKILL.md`
@@ -437,18 +437,20 @@ Tüm satış verisini silip yeniden oluşturur. `model_year` dahil (~70% aynı y
 
 ---
 
-## 12. WHATSAPP AI ASİSTAN (TEXT-TO-SQL)
+## 12. YAPAY ZEKÂ ASİSTANI (TEXT-TO-SQL)
+
+> WhatsApp kanalı 2026-12'de kaldırıldı. Asistan uygulama içinden kullanılır: yazılı sohbet (Growth: ayda 100 soru, Enterprise: sınırsız) ve sesli sohbet (yalnızca Enterprise, `voice_assistant`).
 
 ### 12.1 Mimari
-WhatsApp Business API → Webhook (`/api/public/whatsapp/webhook`; imza + onaylı numara kapısı) → Groq AI (Llama 3.3 70B) → PostgreSQL → AI Yorumlama → WhatsApp Yanıt
+Uygulama içi sohbet / sesli sohbet → `resolveAssistantQuestion` → Groq AI (Llama 3.3 70B) → PostgreSQL → AI Yorumlama → sohbet penceresinde yanıt
 
 ### 12.2 İşleyiş Zinciri
-1. **Doğal Dil Sorusu** → WhatsApp'tan gelir
+1. **Doğal Dil Sorusu** → yazılı ya da sesli sohbetten gelir
 2. **textToSql(question)** → Groq AI, veritabanı şemasını (`DB_SCHEMA_PROMPT`) bilerek SQL üretir
 3. **isSafeSql(sql)** → Güvenlik kontrolü: sadece `SELECT` izinli; `DROP`, `DELETE`, `INSERT`, `UPDATE`, `ALTER`, `TRUNCATE` yasaklı
 4. **executeSafeSql(sql)** → 8 saniye timeout ile çalıştırır, maks 20 satır (`LIMIT 20`)
 5. **interpretResults(question, sql, result)** → Groq AI ham veriyi yorumlar, sektörel analiz ve kısa yorum ekler
-6. **WhatsApp Yanıt** → Kullanıcıya doğal dilde gönderilir
+6. **Yanıt** → Kullanıcıya doğal dilde gösterilir (sesli sohbette okunur)
 
 ### 12.3 Güvenlik Katmanları
 | Katman | Kural |
@@ -471,23 +473,15 @@ WhatsApp Business API → Webhook (`/api/public/whatsapp/webhook`; imza + onayl�
 ### 12.5 Ortam Değişkenleri
 | Değişken | Açıklama |
 |----------|----------|
-| `WHATSAPP_VERIFY_TOKEN` | Meta webhook doğrulama tokeni |
-| `WHATSAPP_ACCESS_TOKEN` | Meta Graph API erişim tokeni |
-| `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp iş telefon numarası ID |
 | `GROQ_API_KEY` | Groq API anahtarı (Llama 3.3 70B) |
-| `WHATSAPP_QUERY_API_KEY` | Dahili sorgu API güvenlik anahtarı (`x-query-token`) |
-| `WHATSAPP_APP_SECRET` | Webhook imzası (`X-Hub-Signature-256`); üretimde zorunlu |
 
 Tam ortam değişkeni listesi için bölüm 14.
 
 ### 12.6 Endpoint'ler
 | Yol | Metod | Açıklama |
 |-----|-------|----------|
-| `/api/public/whatsapp/webhook` | GET | Meta webhook doğrulama (verify token) |
-| `/api/public/whatsapp/webhook` | POST | Gelen mesaj işleme + AI yanıt (imza ve onaylı numara zorunlu) |
-| `/api/public/assistant/sales-query` | POST | Dahili API (`x-query-token`) - doğrudan soru gönderme |
-
-> Eski dokümandaki `/webhook/whatsapp` ve `/api/whatsapp/query` yolları kodda yoktur (doğrulandı); güncel yollar yukarıdadır.
+| `/api/chatbot/*` | POST | Yazılı sohbet (auth + `ai_insights`/`ai_insights_limited` + AI kotası) |
+| `/api/voice/*` | GET/POST | Sesli sohbet (auth + `voice_assistant`, yalnızca Enterprise) |
 
 ### 12.7 DB_SCHEMA_PROMPT
 Groq AI'ya gönderilen prompt, veritabanının tam şemasını (tablolar, sütunlar, ilişkiler, örnek değerler) içerir. Bu sayede AI doğru SQL üretir. Şema güncellendiğinde `DB_SCHEMA_PROMPT` de güncellenmelidir.
@@ -508,7 +502,7 @@ Groq AI'ya gönderilen prompt, veritabanının tam şemasını (tablolar, sütun
 10. React/Vue/Angular framework eklemek
 11. Veritabanına elle INSERT atmak (import-tuik.js kullanılmalı)
 12. `master`'a doğrudan push etmek, CI yeşil olmadan birleştirmek ya da `railway up` ile elle deploy etmek (süreç: PR → CI → squash → otomatik deploy)
-13. WhatsApp Text-to-SQL'de `SELECT` dışında SQL komutu izin vermek
+13. Asistanın Text-to-SQL yolunda `SELECT` dışında SQL komutuna izin vermek
 14. `DB_SCHEMA_PROMPT`'u veritabanı şeması değişince güncellememek
 15. Fiyat sorgularında `price_list_tl` kullanmak (`price_usd` tek kaynak)
 16. TL fiyatını dolara çevirmek veya COALESCE ile TL fallback yapmak
@@ -546,19 +540,14 @@ Aşağıdaki değişkenlerin tamamı kodda okunduğu doğrulanmıştır (`grep p
 | `GOOGLE_OAUTH_CLIENT_ID` | `src/routes/signup-google.js` | Google girişi (yoksa 503) | Google kullanılıyorsa zorunlu |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `IYZICO_API_KEY` / `IYZICO_SECRET_KEY` / `IYZICO_BASE_URL` | `billing/providers.js` | Ödeme sağlayıcıları; yoksa mock (üretimde kart ödemesi 503) | kart ödemesi için |
 | `BANK_TRANSFER_BANK` / `_HOLDER` / `_IBAN` / `_SWIFT` | `billing/providers.js` | Banka havalesi bilgileri | havale için |
-| `WHATSAPP_APP_SECRET` | `src/routes/public.js` | Webhook imza anahtarı; **yoksa üretimde webhook 503** | zorunlu |
-| `WHATSAPP_VERIFY_TOKEN` | `src/config.js` | Meta GET doğrulaması (boşsa hep 403) | zorunlu |
-| `WHATSAPP_ACCESS_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` | `src/config.js` | Graph API ile mesaj gönderimi | zorunlu |
-| `WHATSAPP_GRAPH_API_BASE` | `server.js` | Graph API tabanı; varsayılan `https://graph.facebook.com/v21.0` (testlerde sahte sunucu) | boş bırak |
-| `WHATSAPP_QUERY_API_KEY` | `src/config.js` | Dahili `sales-query` anahtarı (`x-query-token`) | zorunlu |
-| `MEDIA_WATCH_WEBHOOK_KEY` | `src/config.js` | Medya/n8n webhook anahtarı (yoksa `WHATSAPP_QUERY_API_KEY`) | zorunlu |
+| `MEDIA_WATCH_WEBHOOK_KEY` | `src/config.js` | Medya/n8n webhook anahtarı (yoksa eski `WHATSAPP_QUERY_API_KEY` değişkeni yedek olarak okunur) | zorunlu |
 | `INSIGHTS_API_KEY` | `server.js` | `/api/insights` için `x-api-key` | ayarla |
 | `GROQ_API_KEY` | `server.js`, `src/routes/media-watch.js` | Medya çevirisi (`media-watch`); ayrıca `MINIMAX_API_KEY` tanımsızsa onun yerine kullanılır | AI için |
 | `MINIMAX_API_KEY` / `MINIMAX_BASE_URL` | `server.js`, `src/routes/ai-analyze.js` | AI analiz sağlayıcısı (anahtar yoksa `GROQ_API_KEY`); taban varsayılan `https://api.minimax.io/v1` (testlerde sahte sunucu) | AI için |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` / `MAIL_FROM` / `BREVO_API_KEY` | `src/lib/mailer.js` | E-posta (Brevo HTTPS API Railway SMTP engeli için tercih edilir) | zorunlu (doğrulama/sıfırlama için) |
 | `SERVE_MINIFIED` | `server.js` | `1` → `public/dist` küçültülmüş varlıklar (`NODE_ENV=production`'da zaten açık) | otomatik |
 
-Ek (yalnızca ilgili özelliklerde): `N8N_WHATSAPP_PROCESSOR_URL`, `RAILWAY_SERVICE_N8N_URL`, `N8N_MODEL_INTEL_WEBHOOK_URL`, `MODEL_IMAGE_BRIDGE_URL`, `MEDIA_WATCH_BRIDGE_*`, `MEDIA_WATCH_APP_BASE_URL`, `MAIL_OUTBOX_FILE` (test). Yeni env değişkeni eklenirse bu tablo ve `SECURITY_SETUP.md` aynı işte güncellenir.
+Ek (yalnızca ilgili özelliklerde): `RAILWAY_SERVICE_N8N_URL`, `N8N_MODEL_INTEL_WEBHOOK_URL`, `MODEL_IMAGE_BRIDGE_URL`, `MEDIA_WATCH_BRIDGE_*`, `MEDIA_WATCH_APP_BASE_URL`, `MAIL_OUTBOX_FILE` (test). Yeni env değişkeni eklenirse bu tablo ve `SECURITY_SETUP.md` aynı işte güncellenir.
 
 ---
 

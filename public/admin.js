@@ -37,8 +37,7 @@
         history_months: 'Geçmiş veri (ay)',
         ai_queries_monthly: 'Aylık AI sorgusu',
         export_rows_monthly: 'Aylık dışa aktarma satırı',
-        api_requests_monthly: 'Aylık API isteği',
-        whatsapp_phones: 'WhatsApp telefon sayısı'
+        api_requests_monthly: 'Aylık API isteği'
     };
     var TAB_DEFS = [
         { key: 'general', label: 'Genel & Sözleşme' },
