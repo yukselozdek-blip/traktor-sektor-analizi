@@ -88,7 +88,8 @@ const cspDirectives = {
     styleSrc: ["'self'", "'unsafe-inline'", 'https://accounts.google.com/gsi/style'],
     imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
     fontSrc: ["'self'", 'data:'],
-    connectSrc: ["'self'", 'https://accounts.google.com'],
+    // Canlı sesli görüşme: tarayıcı sesi kısa ömürlü jetonla doğrudan Gemini Live'a akıtır
+    connectSrc: ["'self'", 'https://accounts.google.com', 'wss://generativelanguage.googleapis.com'],
     // Sesli asistan: sunucudan gelen MP3 cevap blob: adresinden çalınır
     mediaSrc: ["'self'", 'blob:'],
     frameSrc: ['https://accounts.google.com'],
