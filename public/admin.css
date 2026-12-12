@@ -379,3 +379,11 @@ dialog.dialog > .dialog-form > .dialog-intro + .form-error,
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; scroll-behavior: auto !important; }
 }
+
+/* TÜİK verisi ekranı */
+.callout ul { margin: 0; padding-left: 18px; }
+.callout ul li + li { margin-top: 4px; }
+#tuik_preview h3 { margin: 20px 0 8px; }
+#tuik_preview h4 { margin: 18px 0 6px; font-size: 15px; }
+#tuik_preview .form-actions { align-items: center; flex-wrap: wrap; margin-top: 16px; }
+#tuik_preview .form-actions .check-label { margin-right: auto; }

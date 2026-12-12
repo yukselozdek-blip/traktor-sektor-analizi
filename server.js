@@ -230,11 +230,14 @@ app.use('/api/', limiter);
 // Analitik GET yanıtları için kullanıcıya özel kısa önbellek (RESPONSE_CACHE_TTL_MS, 0 = kapalı).
 {
     const ttl = parseInt(process.env.RESPONSE_CACHE_TTL_MS || '', 10);
-    app.use('/api/', require('./src/middleware/response-cache').createResponseCache({
+    const responseCache = require('./src/middleware/response-cache').createResponseCache({
         jwtSecret: JWT_SECRET,
         ttlMs: Number.isFinite(ttl) ? ttl : 60000,
         pathPrefixes: ['/api/sales/', '/api/dashboard']
-    }));
+    });
+    // Veri içe aktarıldıktan sonra temizlenebilsin diye (src/routes/tuik-import.js)
+    app.locals.responseCache = responseCache;
+    app.use('/api/', responseCache);
 }
 
 // ============================================
@@ -7014,6 +7017,7 @@ require('./src/routes/admin-console')(app, { pool, authMiddleware, invalidatePas
 require('./src/routes/org-self')(app, { pool, authMiddleware, SAFE_EMAIL, sendOrgInviteEmail });
 require('./src/routes/chatbot')(app, { authMiddleware, requireFeature, requireAiQuota, recordAiUsage, resolveAssistantQuestion, normalizeSearchText });
 require('./src/routes/voice-assistant')(app, { pool, authMiddleware, requireFeature, requireAiQuota, recordAiUsage, resolveAssistantQuestion, getLatestSalesPeriod, legacyEngineKeySet: !!MINIMAX_API_KEY });
+require('./src/routes/tuik-import')(app, { pool, authMiddleware });
 
 require('./src/routes/seed-admin')(app, { pool, authMiddleware, adminOnly, errMsg });
 

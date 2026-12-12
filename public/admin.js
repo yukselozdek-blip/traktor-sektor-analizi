@@ -13,9 +13,10 @@
         staff: { title: 'Ekip & Roller', perm: 'staff.manage' },
         features: { title: 'Özellikler', perm: 'orgs.read' },
         audit: { title: 'Denetim Kaydı', perm: 'audit.read' },
-        ai: { title: 'Yapay Zekâ Araçları', perm: 'ai.manage' }
+        ai: { title: 'Yapay Zekâ Araçları', perm: 'ai.manage' },
+        tuik: { title: 'TÜİK Verisi', perm: '__superuser' }
     };
-    var ROUTE_ORDER = ['overview', 'orgs', 'users', 'staff', 'features', 'audit', 'ai'];
+    var ROUTE_ORDER = ['overview', 'orgs', 'users', 'staff', 'features', 'audit', 'ai', 'tuik'];
 
     var STATUS_LABELS = { trial: 'Deneme', active: 'Aktif', suspended: 'Askıda', expired: 'Süresi doldu' };
     var STATUS_KIND = { trial: 'info', active: 'ok', suspended: 'danger', expired: 'muted' };
@@ -618,7 +619,8 @@
             staff: renderStaff,
             features: renderFeatures,
             audit: renderAudit,
-            ai: renderAi
+            ai: renderAi,
+            tuik: renderTuik
         };
         var fn = handlers[name];
         window.scrollTo(0, 0);
@@ -2145,6 +2147,407 @@
         var s2 = document.getElementById('ai_lex_say');
         if (t) t.value = btn.getAttribute('data-term') || '';
         if (s2) { s2.value = btn.getAttribute('data-say') || ''; s2.focus(); s2.select(); }
+    };
+
+    /* ---------- TÜİK verisi (yalnızca superuser) ---------- */
+
+    var TUIK = API + '/tuik';
+    var TUIK_BRAND_ACTIONS = [
+        { value: 'alias', label: 'Var olan bir markaya eşle' },
+        { value: 'new', label: 'Yeni marka olarak tanımla' },
+        { value: 'exclude', label: 'Traktör değil, hiç aktarma' }
+    ];
+    var TUIK_RULE_LABELS = { alias: 'Eşle', 'new': 'Yeni', exclude: 'Hariç' };
+    var tuikSt = { file: null, buf: null, summary: null, status: null, rules: null, busy: false };
+
+    // Dosyayı ham gövde olarak gönderir (önizleme ve yazma için)
+    async function tuikUpload(path) {
+        var ctrl = new AbortController();
+        var timer = setTimeout(function () { ctrl.abort(); }, 180000);
+        var res;
+        try {
+            res = await fetch(path, {
+                method: 'POST',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                signal: ctrl.signal,
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-Web-Session': '1',
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/octet-stream',
+                    'X-File-Name': encodeURIComponent(tuikSt.file ? tuikSt.file.name : 'dosya')
+                },
+                body: tuikSt.buf
+            });
+        } catch (e) {
+            var netErr = new Error(e && e.name === 'AbortError' ? 'İstek zaman aşımına uğradı.' : 'Bağlantı hatası. Lütfen tekrar deneyin.');
+            netErr.status = 0;
+            throw netErr;
+        } finally {
+            clearTimeout(timer);
+        }
+        var data = null;
+        try { data = await res.json(); } catch (e) { data = null; }
+        if (res.status === 401) {
+            redirectToLogin();
+            var unauth = new Error('Oturum gerekli.');
+            unauth.status = 401;
+            throw unauth;
+        }
+        if (!res.ok) {
+            var err = new Error((data && data.error) || ('İstek başarısız (HTTP ' + res.status + ')'));
+            err.status = res.status;
+            err.summary = data && data.summary;
+            throw err;
+        }
+        return data;
+    }
+
+    function pctHtml(v) {
+        if (v === null || v === undefined) return '—';
+        var n = Number(v);
+        var txt = (n > 0 ? '+' : '') + String(n).replace('.', ',') + '%';
+        return Math.abs(n) >= 60 ? badge('warn', txt) : escapeHtml(txt);
+    }
+
+    function numOrDash(v) {
+        return v === null || v === undefined ? '—' : fmtNum(v);
+    }
+
+    async function renderTuik(seq) {
+        setTitle('TÜİK Verisi');
+        setView(loadingHtml());
+        var r = await Promise.all([api('GET', TUIK + '/status'), api('GET', TUIK + '/rules')]);
+        if (seq !== state.seq) return;
+        tuikSt.status = r[0];
+        tuikSt.rules = r[1];
+        tuikDraw();
+    }
+
+    function tuikDraw() {
+        var st = tuikSt.status || {};
+        var latest = st.latest;
+        setView(
+            '<div class="callout callout-info" role="note"><i class="fas fa-circle-info" aria-hidden="true"></i>' +
+            '<p>TÜİK\'in aylık traktör tescil dosyasını (xlsx, xls, csv veya metin) seçin. Önce bir önizleme yapılır ve hiçbir şey yazılmaz. ' +
+            'Onaylarsanız o ayın TÜİK verisi tek işlemde dosyadakiyle değiştirilir; bir hata olursa hiçbir değişiklik kalmaz.</p></div>' +
+            '<section class="section"><h2>Veritabanındaki durum</h2><div class="kpi-grid">' +
+            kpiHtml('Son ay', latest ? latest.label : 'Veri yok', latest ? escapeHtml(fmtNum(latest.units) + ' adet') : '', 'fa-calendar-check') +
+            kpiHtml('Ay sayısı', fmtNum(st.monthCount || 0), st.first ? escapeHtml(st.first.label + ' başlangıç') : '', 'fa-layer-group') +
+            kpiHtml('Eşleştirme kuralı', fmtNum(((st.rules || {}).brand_rules || 0) + ((st.rules || {}).model_rules || 0)),
+                escapeHtml(fmtNum((st.rules || {}).brand_rules || 0) + ' marka, ' + fmtNum((st.rules || {}).model_rules || 0) + ' tip'), 'fa-link') +
+            '</div></section>' +
+            '<section class="section"><h2>Dosya yükle</h2>' +
+            '<div class="toolbar"><div class="field"><label for="tuik_file">TÜİK dosyası</label>' +
+            '<input id="tuik_file" type="file" accept=".xlsx,.xls,.csv,.tsv,.txt,.html,.htm" data-change="tuik-file" aria-describedby="tuik_file_h">' +
+            '<p class="field-help" id="tuik_file_h">En fazla 15 MB. Sütunlar başlık adına göre bulunur; sıraları önemli değildir.</p></div>' +
+            '<button type="button" class="btn btn-secondary" data-act="tuik-preview"' + (tuikSt.buf ? '' : ' disabled') + '><i class="fas fa-magnifying-glass" aria-hidden="true"></i> Önizle</button></div>' +
+            '<div id="tuik_preview" aria-live="polite">' + (tuikSt.summary ? tuikPreviewHtml(tuikSt.summary) : '') + '</div></section>' +
+            tuikRulesHtml() +
+            tuikHistoryHtml()
+        );
+    }
+
+    function tuikPreviewHtml(s) {
+        var t = s.totals || {};
+        var errors = arr(s.errors);
+        var warnings = arr(s.warnings);
+        var out = '<h3>Önizleme: ' + escapeHtml((s.file && s.file.name) || '') + '</h3>';
+        out += '<div class="kpi-grid">' +
+            kpiHtml('Dönem', arr(s.periods).map(function (p) { return p.label; }).join(', ') || '—',
+                s.titlePeriod ? escapeHtml('Başlıkta: ' + s.titlePeriod.label) : '', 'fa-calendar') +
+            kpiHtml('Aktarılacak', fmtNum(t.importedUnits || 0) + ' adet', escapeHtml(fmtNum(t.importedRows || 0) + ' satır'), 'fa-tractor') +
+            kpiHtml('Hariç tutulan', fmtNum(t.excludedUnits || 0) + ' adet', escapeHtml(fmtNum(t.excludedRows || 0) + ' satır'), 'fa-filter') +
+            kpiHtml('Dosya toplamı', fmtNum(t.fileUnits || 0) + ' adet', s.controlTotal != null ? escapeHtml('Dosyadaki TOPLAM satırı: ' + fmtNum(s.controlTotal)) : escapeHtml(fmtNum(t.fileRows || 0) + ' satır'), 'fa-file-lines') +
+            '</div>';
+
+        if (errors.length) {
+            out += '<div class="callout callout-warn" role="alert"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i><div><p><strong>' +
+                escapeHtml(fmtNum(s.errorCount || errors.length) + ' hata var. Bunlar düzeltilmeden veri yazılamaz.') + '</strong></p><ul>' +
+                errors.slice(0, 50).map(function (e) {
+                    return '<li>' + (e.line ? escapeHtml('Satır ' + e.line + ': ') : '') + escapeHtml(e.message) + '</li>';
+                }).join('') + ((s.errorCount || 0) > 50 ? '<li>' + escapeHtml('… ve ' + fmtNum(s.errorCount - 50) + ' hata daha') + '</li>' : '') +
+                '</ul></div></div>';
+        }
+        if (warnings.length) {
+            out += '<div class="callout callout-warn" role="note"><i class="fas fa-circle-exclamation" aria-hidden="true"></i><ul>' +
+                warnings.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('') + '</ul></div>';
+        }
+
+        var ex = arr(s.excluded);
+        if (ex.length) {
+            out += '<h4>Hariç tutulanlar</h4>' + tableHtml('Hariç tutulan satırlar', ['Neden', 'Satır', 'Adet', 'Markalar'], ex.map(function (e) {
+                return '<tr><th scope="row">' + escapeHtml(e.label) + '</th><td>' + fmtNum(e.rows) + '</td><td>' + fmtNum(e.units) + '</td><td>' +
+                    escapeHtml(arr(e.brands).map(function (b) { return b.name + ' (' + b.units + ')'; }).join(', ')) + '</td></tr>';
+            }).join(''));
+        }
+
+        var ub = arr(s.unmatchedBrands);
+        if (ub.length) {
+            out += '<h4>Tanınmayan markalar</h4><p class="field-help">Bir kez tanımladığınız eşleştirme sonraki aylarda otomatik uygulanır.</p>' +
+                tableHtml('Tanınmayan markalar', ['Dosyadaki marka', 'Satır', 'Adet', 'Tipler', ''], ub.map(function (u, i) {
+                    return '<tr><th scope="row">' + escapeHtml(u.raw) + '</th><td>' + fmtNum(u.rows) + '</td><td>' + fmtNum(u.units) + '</td><td>' +
+                        escapeHtml(arr(u.models).slice(0, 6).map(function (m) { return m.name + ' (' + m.units + ')'; }).join(', ')) + '</td>' +
+                        '<td><button type="button" class="btn btn-secondary btn-sm" data-act="tuik-brand-rule" data-i="' + i + '" aria-label="Tanımla: ' + escapeHtml(u.raw) + '">Tanımla</button></td></tr>';
+                }).join(''));
+        }
+        var um = arr(s.unmatchedModels);
+        if (um.length) {
+            out += '<h4>Tanınmayan tipler</h4><p class="field-help">Bu satırların motor gücü ve kabin bilgisi bilinmediği için segment analizlerinde eksik kalır. Katalogdaki bir tipe eşleyin veya yeni tip olarak tanımlayın.</p>' +
+                tableHtml('Tanınmayan tipler', ['Marka', 'Dosyadaki tip', 'Adet', 'Benzer tipler', ''], um.map(function (u, i) {
+                    return '<tr><td>' + escapeHtml(u.brand) + '</td><th scope="row">' + escapeHtml(u.raw) +
+                        (u.ambiguous ? ' ' + badge('warn', 'Birden fazla tipe uyuyor') : '') + '</th><td>' + fmtNum(u.units) + '</td><td>' +
+                        escapeHtml(arr(u.suggestions).map(function (x) { return x.name; }).join(', ') || '—') + '</td>' +
+                        '<td><button type="button" class="btn btn-secondary btn-sm" data-act="tuik-model-rule" data-i="' + i + '" aria-label="Tanımla: ' + escapeHtml(u.brand + ' ' + u.raw) + '">Tanımla</button></td></tr>';
+                }).join(''));
+        }
+
+        arr(s.compare).forEach(function (c) {
+            out += '<h4>' + escapeHtml(c.label + ' karşılaştırması') + '</h4>' +
+                '<p>' + escapeHtml('Bu dosya: ' + fmtNum(c.units) + ' adet. ') +
+                escapeHtml(c.prev.label + ': ' + numOrDash(c.prev.units) + ' adet ') + '(' + pctHtml(c.prev.changePct) + '). ' +
+                escapeHtml(c.yoy.label + ': ' + numOrDash(c.yoy.units) + ' adet ') + '(' + pctHtml(c.yoy.changePct) + ').' +
+                (c.existing ? ' ' + badge('info', 'Veritabanında şu an ' + fmtNum(c.existing.units) + ' adet var, değiştirilecek') : '') + '</p>' +
+                tableHtml(c.label + ' marka karşılaştırması', ['Marka', 'Bu dosya', 'Şu an kayıtlı', 'Önceki ay', 'Değişim', 'Geçen yıl', 'Değişim'],
+                    arr(c.brands).slice(0, 40).map(function (b) {
+                        return '<tr><th scope="row">' + escapeHtml(b.brand) + '</th><td>' + fmtNum(b.units) + '</td><td>' + numOrDash(b.existingUnits) + '</td><td>' +
+                            fmtNum(b.prevUnits) + '</td><td>' + pctHtml(b.prevChangePct) + '</td><td>' + fmtNum(b.yoyUnits) + '</td><td>' + pctHtml(b.yoyChangePct) + '</td></tr>';
+                    }).join(''));
+        });
+
+        if (s.canCommit && !s.errorCount) {
+            var unm = s.unmatchedCount || 0;
+            out += '<div class="form-actions">' +
+                (unm ? '<label class="check-label" for="tuik_allow"><input type="checkbox" id="tuik_allow"> <span>' +
+                    escapeHtml('Tanınmayan ' + fmtNum(s.unmatchedUnits || 0) + ' adedi de olduğu gibi aktar (segment bilgisi eksik kalır)') + '</span></label>' : '') +
+                '<button type="button" class="btn btn-primary" data-act="tuik-commit"><i class="fas fa-database" aria-hidden="true"></i> Onayla ve yaz</button></div>';
+        }
+        return out;
+    }
+
+    function tuikRulesHtml() {
+        var r = tuikSt.rules || {};
+        var br = arr(r.brandRules);
+        var mr = arr(r.modelRules);
+        var rows = br.map(function (x) {
+            return '<tr><td>Marka</td><th scope="row">' + escapeHtml(x.raw_name) + '</th><td>' + escapeHtml(TUIK_RULE_LABELS[x.action] || x.action) + '</td><td>' +
+                escapeHtml(x.target_marka || '—') + '</td><td>' + escapeHtml(x.note || '') + '</td>' +
+                '<td><button type="button" class="btn btn-ghost btn-sm" data-act="tuik-rule-del" data-kind="brand" data-id="' + escapeHtml(x.id) + '" data-name="' + escapeHtml(x.raw_name) + '">Sil</button></td></tr>';
+        }).concat(mr.map(function (x) {
+            return '<tr><td>' + escapeHtml('Tip · ' + x.marka) + '</td><th scope="row">' + escapeHtml(x.raw_name) + '</th><td>' + escapeHtml(TUIK_RULE_LABELS[x.action] || x.action) + '</td><td>' +
+                escapeHtml(x.target_model || '—') + '</td><td>' + escapeHtml(x.note || '') + '</td>' +
+                '<td><button type="button" class="btn btn-ghost btn-sm" data-act="tuik-rule-del" data-kind="model" data-id="' + escapeHtml(x.id) + '" data-name="' + escapeHtml(x.marka + ' ' + x.raw_name) + '">Sil</button></td></tr>';
+        }));
+        return '<section class="section"><h2>Eşleştirme kuralları</h2>' +
+            '<p class="field-help">Kurallar yeni yüklemelerde otomatik uygulanır. Daha önce yazılmış ayları değiştirmez; o ayı yeniden yüklerseniz uygulanır.</p>' +
+            tableHtml('Eşleştirme kuralları', ['Tür', 'Dosyadaki ad', 'İşlem', 'Hedef', 'Not', ''], rows.length ? rows.join('') : emptyRow(6, 'Henüz kural yok.')) +
+            '</section>';
+    }
+
+    function tuikHistoryHtml() {
+        var items = arr((tuikSt.status || {}).imports);
+        return '<section class="section"><h2>Yükleme geçmişi</h2>' +
+            tableHtml('Yükleme geçmişi', ['Tarih', 'Dönem', 'Dosya', 'Aktarılan', 'Hariç', 'Tanınmayan', 'Değiştirilen', 'Yükleyen'], items.length ? items.map(function (x) {
+                return '<tr><td>' + escapeHtml(fmtDateTime(x.created_at)) + '</td><th scope="row">' + escapeHtml(arr(x.periods).map(function (p) { return p.label; }).join(', ')) + '</th><td>' +
+                    escapeHtml(x.file_name || '—') + '</td><td>' + fmtNum(x.total_units) + '</td><td>' + fmtNum(x.excluded_units) + '</td><td>' + fmtNum(x.unmatched_units) + '</td><td>' +
+                    fmtNum(x.replaced_units) + '</td><td>' + escapeHtml(x.created_by_email || '—') + '</td></tr>';
+            }).join('') : emptyRow(8, 'Bu ekrandan henüz yükleme yapılmadı.')) +
+            '</section>';
+    }
+
+    function tuikSetPreview(html) {
+        var box = document.getElementById('tuik_preview');
+        if (box) box.innerHTML = html;
+    }
+
+    async function tuikRunPreview() {
+        if (!tuikSt.buf || tuikSt.busy) return;
+        tuikSt.busy = true;
+        tuikSt.summary = null;
+        tuikSetPreview(loadingHtml('Dosya inceleniyor…'));
+        try {
+            var d = await tuikUpload(TUIK + '/preview');
+            tuikSt.summary = d.summary;
+            tuikSetPreview(tuikPreviewHtml(d.summary));
+        } catch (e) {
+            if (e && e.status === 401) return;
+            tuikSt.summary = e && e.summary ? e.summary : null;
+            tuikSetPreview('<div class="error-box" role="alert"><p>' + escapeHtml((e && e.message) || 'Dosya okunamadı.') + '</p></div>' +
+                (tuikSt.summary ? tuikPreviewHtml(tuikSt.summary) : ''));
+        } finally {
+            tuikSt.busy = false;
+        }
+    }
+
+    async function tuikReload() {
+        try {
+            var r = await Promise.all([api('GET', TUIK + '/status'), api('GET', TUIK + '/rules')]);
+            tuikSt.status = r[0];
+            tuikSt.rules = r[1];
+        } catch (e) { /* ekran eski haliyle kalır */ }
+        if (currentRoute().name === 'tuik') tuikDraw();
+    }
+
+    CHANGES['tuik-file'] = async function (input) {
+        var f = input.files && input.files[0];
+        tuikSt.file = null;
+        tuikSt.buf = null;
+        tuikSt.summary = null;
+        var btn = document.querySelector('[data-act="tuik-preview"]');
+        if (btn) btn.disabled = true;
+        tuikSetPreview('');
+        if (!f) return;
+        if (f.size > 15 * 1048576) {
+            toast('err', 'Dosya çok büyük (en fazla 15 MB).');
+            return;
+        }
+        try {
+            tuikSt.buf = await f.arrayBuffer();
+            tuikSt.file = f;
+        } catch (e) {
+            toast('err', 'Dosya okunamadı.');
+            return;
+        }
+        if (btn) btn.disabled = false;
+        tuikRunPreview();
+    };
+
+    ACTIONS['tuik-preview'] = function () { tuikRunPreview(); };
+
+    ACTIONS['tuik-commit'] = async function (btn) {
+        var s = tuikSt.summary;
+        if (!s || !tuikSt.buf) return;
+        var allowEl = document.getElementById('tuik_allow');
+        var allow = !!(allowEl && allowEl.checked);
+        if (s.unmatchedCount && !allow) {
+            toast('err', 'Tanınmayan marka veya tipler var. Önce tanımlayın ya da olduğu gibi aktarmayı işaretleyin.');
+            return;
+        }
+        var replacing = arr(s.compare).filter(function (c) { return c.existing; });
+        var msg = arr(s.periods).map(function (p) { return p.label + ': ' + fmtNum(p.units) + ' adet'; }).join(', ') + ' yazılacak.' +
+            (replacing.length ? ' ' + replacing.map(function (c) { return c.label + ' için şu an kayıtlı ' + fmtNum(c.existing.units) + ' adet'; }).join(', ') + ' silinip yerine bu dosya konacak.' : '') +
+            (allow && s.unmatchedCount ? ' Tanınmayan ' + fmtNum(s.unmatchedUnits || 0) + ' adet segment bilgisi olmadan aktarılacak.' : '');
+        var ok = await confirmDialog('TÜİK verisini yaz', msg, 'Onayla ve yaz', !!replacing.length);
+        if (!ok) return;
+        btn.disabled = true;
+        tuikSetPreview(loadingHtml('Veritabanına yazılıyor…'));
+        var q = '?sha=' + encodeURIComponent(s.file.sha256) + '&units=' + encodeURIComponent(s.totals.importedUnits) +
+            '&unmatched=' + encodeURIComponent(s.unmatchedCount || 0) + (allow ? '&allow_unmatched=1' : '');
+        try {
+            var d = await tuikUpload(TUIK + '/commit' + q);
+            var r = d.result || {};
+            toast('ok', arr(r.periods).map(function (p) { return p.label; }).join(', ') + ' yazıldı: ' + fmtNum(r.importedUnits) + ' adet.');
+            tuikSt.summary = null;
+            tuikSt.file = null;
+            tuikSt.buf = null;
+            await tuikReload();
+        } catch (e) {
+            if (e && e.status === 401) return;
+            toast('err', (e && e.message) || 'Yazılamadı. Hiçbir değişiklik yapılmadı.');
+            if (e && e.status === 409) tuikRunPreview();
+            else tuikSetPreview(tuikPreviewHtml(s));
+        }
+    };
+
+    ACTIONS['tuik-brand-rule'] = async function (btn) {
+        var u = arr(tuikSt.summary && tuikSt.summary.unmatchedBrands)[Number(btn.getAttribute('data-i'))];
+        if (!u) return;
+        var cat;
+        try { cat = await api('GET', TUIK + '/catalog'); } catch (e) {
+            if (e && e.status !== 401) toast('err', e.message || 'Katalog yüklenemedi.');
+            return;
+        }
+        var brandOpts = [{ value: '', label: 'Seçin' }].concat(arr(cat.brands).map(function (b) { return { value: b, label: b }; }));
+        var saved = await openFormDialog({
+            title: 'Marka tanımla: ' + u.raw,
+            intro: 'Dosyada ' + fmtNum(u.units) + ' adet. Bu kural sonraki aylarda da otomatik uygulanır.',
+            fields: [
+                { name: 'action', label: 'Ne yapılsın?', type: 'select', options: TUIK_BRAND_ACTIONS, value: 'alias', required: true },
+                { name: 'target', label: 'Eşlenecek marka', type: 'select', options: brandOpts, value: arr(u.suggestions)[0] || '', help: 'Yalnızca "Var olan bir markaya eşle" için. Benzer ada sahip marka önceden seçilir; kontrol edin.' },
+                { name: 'note', label: 'Not (isteğe bağlı)', type: 'text', maxlength: 300 }
+            ],
+            submitLabel: 'Kaydet',
+            onSubmit: async function (v) {
+                if (v.action === 'alias' && !v.target) {
+                    var err = new Error('Eşlenecek markayı seçin.');
+                    throw err;
+                }
+                await api('POST', TUIK + '/rules/brand', { raw: u.raw, action: v.action, target: v.action === 'alias' ? v.target : null, note: v.note });
+                return true;
+            }
+        });
+        if (saved) {
+            toast('ok', 'Kural kaydedildi.');
+            await tuikAfterRule();
+        }
+    };
+
+    ACTIONS['tuik-model-rule'] = async function (btn) {
+        var u = arr(tuikSt.summary && tuikSt.summary.unmatchedModels)[Number(btn.getAttribute('data-i'))];
+        if (!u) return;
+        var cat;
+        try { cat = await api('GET', TUIK + '/catalog?brand=' + encodeURIComponent(u.brand)); } catch (e) {
+            if (e && e.status !== 401) toast('err', e.message || 'Katalog yüklenemedi.');
+            return;
+        }
+        var models = arr(cat.models);
+        var sugg = arr(u.suggestions).map(function (x) { return x.name; });
+        var seen = {};
+        var opts = [{ value: '', label: 'Seçin' }];
+        sugg.concat(models.map(function (m) { return m.name; })).forEach(function (n) {
+            if (seen[n]) return;
+            seen[n] = true;
+            var m = models.filter(function (x) { return x.name === n; })[0];
+            opts.push({ value: n, label: n + (m && m.hp ? ' (' + m.hp + ' HP)' : '') + (sugg.indexOf(n) !== -1 ? ' · benzer' : '') });
+        });
+        var saved = await openFormDialog({
+            title: 'Tip tanımla: ' + u.brand + ' ' + u.raw,
+            intro: 'Dosyada ' + fmtNum(u.units) + ' adet. Katalogdaki bir tipe eşleyin ya da yeni tip olarak teknik bilgileriyle ekleyin. Kural sonraki aylarda da uygulanır.',
+            fields: [
+                { name: 'action', label: 'Ne yapılsın?', type: 'select', required: true, value: models.length ? 'alias' : 'new',
+                    options: [{ value: 'alias', label: 'Katalogdaki bir tipe eşle' }, { value: 'new', label: 'Yeni tip olarak ekle' }] },
+                { name: 'target', label: 'Eşlenecek tip', type: 'select', options: opts, wide: true, help: 'Yalnızca eşleme için. "Benzer" olanlar ada göre önerilir; kontrol edin.' },
+                { name: 'motor_gucu_hp', label: 'Motor gücü (HP)', type: 'number', min: 1, max: 1000, help: 'Yeni tip için. Segment analizi bu değere göre yapılır.' },
+                { name: 'cekis_tipi', label: 'Çekiş', type: 'select', options: [{ value: '', label: 'Bilinmiyor' }, { value: '4wd', label: '4WD' }, { value: '2wd', label: '2WD' }] },
+                { name: 'koruma', label: 'Koruma', type: 'select', options: [{ value: '', label: 'Bilinmiyor' }, { value: 'Kabin', label: 'Kabinli' }, { value: 'Rops', label: 'Rollbar (ROPS)' }] },
+                { name: 'kullanim_alani', label: 'Kullanım alanı', type: 'select', options: [{ value: '', label: 'Bilinmiyor' }, { value: 'Tarla', label: 'Tarla' }, { value: 'Bahçe', label: 'Bahçe' }] },
+                { name: 'vites_sayisi', label: 'Vites (ör. 12+12)', type: 'text', maxlength: 20 },
+                { name: 'model', label: 'Model adı (isteğe bağlı)', type: 'text', maxlength: 200, value: u.raw },
+                { name: 'note', label: 'Not (isteğe bağlı)', type: 'text', maxlength: 300, wide: true }
+            ],
+            submitLabel: 'Kaydet',
+            onSubmit: async function (v) {
+                if (v.action === 'alias' && !v.target) throw new Error('Eşlenecek tipi seçin.');
+                var body = { brand: u.brand, raw: u.raw, action: v.action, target: v.action === 'alias' ? v.target : null, note: v.note };
+                if (v.action === 'new') {
+                    body.teknik = { motor_gucu_hp: v.motor_gucu_hp, cekis_tipi: v.cekis_tipi, koruma: v.koruma, kullanim_alani: v.kullanim_alani,
+                        vites_sayisi: v.vites_sayisi, model: v.model };
+                }
+                await api('POST', TUIK + '/rules/model', body);
+                return true;
+            }
+        });
+        if (saved) {
+            toast('ok', 'Kural kaydedildi.');
+            await tuikAfterRule();
+        }
+    };
+
+    // Kural kaydedildikten sonra listeyi tazele ve dosyayı yeniden önizle
+    async function tuikAfterRule() {
+        await tuikReload();
+        if (tuikSt.buf) await tuikRunPreview();
+    }
+
+    ACTIONS['tuik-rule-del'] = async function (btn) {
+        var kind = btn.getAttribute('data-kind');
+        var id = btn.getAttribute('data-id');
+        var name = btn.getAttribute('data-name') || '';
+        var ok = await confirmDialog('Kuralı sil', '"' + name + '" kuralı silinsin mi? Yeni tip olarak eklenmişse o tipin teknik kaydı da silinir. Daha önce yazılmış aylar değişmez.', 'Sil', true);
+        if (!ok) return;
+        var done = await action(function () { return api('DELETE', TUIK + '/rules/' + encodeURIComponent(kind) + '/' + encodeURIComponent(id)); }, 'Kural silindi.');
+        if (done) await tuikAfterRule();
     };
 
     /* ---------- Başlat ---------- */

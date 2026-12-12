@@ -2,6 +2,7 @@ const xlsx = require('xlsx');
 const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
+const { deriveSalesAttrs } = require('./src/lib/tuik-derive');
 require('dotenv').config();
 
 // TUIK_EXCEL_PATH: yalnızca testler/operasyon için sunucu ortamından geçersiz kılma (kullanıcı girdisi değildir)
@@ -91,21 +92,6 @@ async function importExcel(poolOrClient) {
         yukseklik: parseInt(row['Yukseklik']) || null, genislik: parseInt(row['Genislik']) || null,
         modelYillari: row['ModelYillari']
     }));
-
-    const getHpRange = (hp) => {
-        if (!hp) return null;
-        if (hp <= 39) return '1-39';
-        if (hp <= 49) return '40-49';
-        if (hp <= 54) return '50-54';
-        if (hp <= 59) return '55-59';
-        if (hp <= 69) return '60-69';
-        if (hp <= 79) return '70-79';
-        if (hp <= 89) return '80-89';
-        if (hp <= 99) return '90-99';
-        if (hp <= 109) return '100-109';
-        if (hp <= 119) return '110-119';
-        return '120+';
-    };
 
     const teknikMap = {};
     for (const t of teknikData) {
@@ -226,9 +212,27 @@ async function importExcel(poolOrClient) {
         // TRUNCATE ACCESS EXCLUSIVE kilit alır ve içe aktarma bitene kadar tüm okumaları bloklar (canlıda
         // dakikalarca 'Sunucu hatası'). DELETE yalnızca satır kilidi alır; okuyucular commit'e kadar eski
         // veriyi görmeye devam eder. Bu tablolara yabancı anahtar yok (CASCADE gereksiz).
-        await client.query('DELETE FROM sales_data');
-        await client.query('DELETE FROM tuik_veri');
-        await client.query('DELETE FROM teknik_veri');
+        //
+        // Yönetim panelinden aylık yüklenen TÜİK verisi (tuik_veri.import_id dolu, sales_data 'TUIK_Aylik') bu
+        // Excel'de olmayan aylar için korunur; Excel'deki aylarda Excel esas alınır. Panelde eklenen teknik kayıtlar
+        // (teknik_veri.kaynak = 'panel') Excel aynı marka+TÜİK tip adını içermiyorsa korunur.
+        const cols = await client.query(
+            `SELECT table_name, column_name FROM information_schema.columns
+             WHERE table_schema = current_schema() AND ((table_name = 'tuik_veri' AND column_name = 'import_id')
+                OR (table_name = 'teknik_veri' AND column_name = 'kaynak'))`);
+        const hasMonthly = cols.rows.some(c => c.table_name === 'tuik_veri');
+        const hasKaynak = cols.rows.some(c => c.table_name === 'teknik_veri');
+        const excelPeriods = [...new Set(tuikRows.map(t => t.tescilYil * 100 + t.tescilAy))];
+        if (hasMonthly) {
+            await client.query(
+                `DELETE FROM sales_data WHERE data_source IS DISTINCT FROM 'TUIK_Aylik' OR (year * 100 + month) = ANY($1::int[])`, [excelPeriods]);
+            await client.query(
+                `DELETE FROM tuik_veri WHERE import_id IS NULL OR (tescil_yil * 100 + tescil_ay) = ANY($1::int[])`, [excelPeriods]);
+        } else {
+            await client.query('DELETE FROM sales_data');
+            await client.query('DELETE FROM tuik_veri');
+        }
+        await client.query(hasKaynak ? `DELETE FROM teknik_veri WHERE kaynak IS DISTINCT FROM 'panel'` : 'DELETE FROM teknik_veri');
 
         // TeknikVeri
         console.log('📥 TeknikVeri Excel verileri SQL e yazılıyor...');
@@ -257,6 +261,14 @@ async function importExcel(poolOrClient) {
             { name: 'genislik', type: 'integer', get: r => r.genislik },
             { name: 'model_yillari', type: 'text', get: r => r.modelYillari }
         ], teknikRows);
+
+        if (hasKaynak) {
+            // Excel artık bu tipi içeriyorsa paneldeki kopyayı kaldır (tek kaynak)
+            await client.query(`
+                DELETE FROM teknik_veri p USING teknik_veri x
+                WHERE p.kaynak = 'panel' AND x.kaynak IS DISTINCT FROM 'panel'
+                  AND UPPER(p.marka) = UPPER(x.marka) AND UPPER(p.tuik_model_adi) = UPPER(x.tuik_model_adi)`);
+        }
 
         // Marka / il önbellekleri
         const brandCache = {};
@@ -293,19 +305,8 @@ async function importExcel(poolOrClient) {
             }
 
             const teknik = teknikMap[tuikModelAdi.toUpperCase()];
-            let hpRange = null;
-            let cabinType = 'rollbar';
-            let driveType = '4WD';
-            let gearConfig = '12+12';
-            let category = 'tarla';
-
-            if (teknik) {
-                hpRange = getHpRange(parseFloat(teknik['MotorGucuHP']));
-                cabinType = String(teknik['Koruma'] || '').toLowerCase().includes('kabin') ? 'kabinli' : 'rollbar';
-                driveType = String(teknik['CekisTipi'] || '') || '4WD';
-                gearConfig = String(teknik['VitesSayisi'] || '') || '12+12';
-                category = String(teknik['KullanimAlani'] || '').toLowerCase().includes('bahçe') ? 'bahce' : 'tarla';
-            }
+            // Aylık panel içe aktarmasıyla aynı türetme kuralları (src/lib/tuik-derive.js)
+            const { hpRange, cabinType, driveType, gearConfig, category } = deriveSalesAttrs(teknik);
 
             const bucketKey = `${brandId}-${provinceId || 0}-${tescilYil}-${tescilAy}-${category}-${cabinType}-${driveType}-${hpRange || 'N/A'}-${gearConfig}-${modelYili || 0}`;
 

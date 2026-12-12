@@ -1,5 +1,17 @@
 # Değişiklik Günlüğü
 
+## Aralık 2026 — aylık TÜİK verisi aktarımı
+
+### 12 Aralık 2026 — Yönetim panelinden aylık TÜİK traktör tescil dosyası yükleme
+- Yönetim panelinde yalnızca süper yöneticinin gördüğü "TÜİK Verisi" sayfası: TÜİK'in aylık tescil dosyası (xlsx, xls, csv/tsv veya metin) seçilir, önce hiçbir şey yazmadan önizlenir, onaylanınca tek işlemde yazılır. Uçlar `/api/admin/console/tuik/*` (status, preview, commit, catalog, rules); hepsi `requireSuperuser`.
+- Dosya okuma (`src/lib/tuik-monthly.js`): sütunlar sırasına göre değil başlık adına göre bulunur (YIL, AY, İL KODU, İL ADI, TAŞIT CİNSİ, MARKA, TİP, YAKIT TÜRÜ, KULLANIM AMACI, MODEL YILI, MOTOR SİLİNDİR HACMİ, RENK, SAYI ve eş anlamlıları), Türkçe harf ve büyük/küçük harf farkları giderilir, UTF-8 ve Windows-1254 metin dosyaları okunur, başlık satırı ilk 40 satırda aranır. Satır bazında hata (satır numarasıyla), il kodu ve il adı tutarlılığı, gelecekteki ay, başlıktaki dönemle uyuşmazlık, TOPLAM satırıyla kontrol, birden fazla ay, tekrarlanan satır ve bilinmeyen sütun uyarıları.
+- Hariç tutulanlar açıkça listelenir: taşıt cinsi traktör olmayanlar, BENZİNLİ satırlar (ATV/UTV) ve SAYI 0 olanlar. "2018-" gibi model yılları 2018 olarak, ham hali `model_yili_ham` sütununda saklanır.
+- Eşleştirme mevcut `teknik_veri` (marka + TÜİK tip adı) kataloğuyla yapılır. Tanınmayan marka ve tipler hiçbir zaman sessizce düşürülmez: benzer adlarla birlikte listelenir; panelden marka kuralı (var olana eşle / yeni marka / hariç tut) ve tip kuralı (katalogdaki tipe eşle / teknik bilgileriyle yeni tip) tanımlanır ve sonraki aylarda otomatik uygulanır. Tanınmayanlar varken yazmak için ayrıca onay kutusu işaretlenmelidir.
+- Yazma (`src/lib/tuik-monthly-db.js`): tek işlem, `import-tuik.js` ile aynı kilit (724001). Önizlemedeki dosya özeti (sha256, adet, tanınmayan sayısı) yeniden doğrulanır; o ayın TÜİK satırları (`tuik_veri` ve `sales_data` içinde TÜİK kaynaklı olanlar) silinip yerine dosya yazılır, sonra toplamlar geri okunarak kontrol edilir; herhangi bir hatada hiçbir değişiklik kalmaz. TÜİK dışı kaynaklı satış kayıtlarına dokunulmaz. Önizleme önceki ay, geçen yılın aynı ayı ve veritabanındaki mevcut değerle marka bazında karşılaştırma ve %60 üzeri değişim uyarısı verir. Her yükleme ve kural değişikliği denetim kaydına yazılır; yazma sonrası yanıt önbelleği temizlenir.
+- Migration `016_tuik_monthly_import.sql`: `tuik_imports`, `tuik_brand_rules`, `tuik_model_rules` tabloları; `tuik_veri`ye yakıt türü, kullanım amacı, ham marka/tip/model yılı ve yükleme kimliği; `teknik_veri`ye `kaynak`.
+- `import-tuik.js` (tam yeniden yükleme) artık panelden yüklenmiş ayları ve panelde eklenmiş tipleri korur; satış segmenti hesabı ortak `src/lib/tuik-derive.js` dosyasına taşındı.
+- Testler: `tests/tuik-monthly.test.js` (DB'siz; Kasım 2021 örnek dosyası ve uç durumlar) ve `tests/tuik-import-api.test.js` (DB ile yetki, önizleme, yazma, ayı yeniden yükleme, geri alma, kurallar, tam içe aktarmayla birlikte çalışma).
+
 ## Aralık 2026 — sesli yapay zekâ asistanı
 
 ### 12 Aralık 2026 — Türkçe okunuş düzeltici, okunuş sözlüğü ve Google Gemini sesi
