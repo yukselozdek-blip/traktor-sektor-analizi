@@ -2,6 +2,13 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 12 Aralık 2026 — Açılışta canlı konuşma küresi, akıcı ses
+- Telefonda ve ana ekrana eklenmiş uygulamada açılış sayfası sesli asistan: ekranın ortasında yalnız bir konuşma küresi ve altında kısa durum yazısı. Sol üstte uygulamanın geri kalanına (Özet ve menü) götüren küçük bir düğme var. Sesli asistan paketi olmayan kullanıcı açılışta Özet'e gider. Masaüstünün açılış sayfası değişmedi.
+- Küre bulut gibi dönen ışıklardan oluşur ve sese tepki verir: konuşurken sesin düzeyine göre büyüyüp parlar (Android ve masaüstünde gerçek ses düzeyi, iPhone'da ve tarayıcı sesinde konuşma ritmi ve kelime sınırları), dinlerken sözleriniz tanındıkça kıpırdar, düşünürken mora döner ve hızlanır. Azaltılmış hareket tercihinde animasyon yok.
+- Akıcı okuma: cevap cümle cümle parçalara bölünür (`splitSpeechChunks`), ilk cümlenin sesi sunucuda cevapla birlikte hazırlanmaya başlar (`/api/voice/ask` gövdesinde `speak: true`), her parça çalarken sıradaki indirilir (`/api/voice/speak` gövdesinde `part`). Böylece uzun cevabın tamamının seslendirilmesi beklenmez. Ortada bir parça alınamazsa kalan kısım tarayıcı sesiyle okunur. Ses isteği sınırı dakikada 40.
+- Kadın sesi: Gemini'nin varsayılan sesi Sulafat (kadın, sıcak). Yönetim panelinde Gemini sesleri "kadın"/"erkek" diye işaretlenir, kadın sesleri önce listelenir. Tarayıcı sesine düşülürse dildeki kadın sesi (iPhone'da Yelda gibi) seçilir.
+- Testler: `tests/speech-chunks.test.js`; `tests/voice-assistant.test.js` içinde parça parça seslendirme ve ilk parçanın önceden hazırlanması.
+
 ### 12 Aralık 2026 — Telefonda sesli görüşme ekranı ve Gemini cevap hatası
 - "Asistan şu an yanıt veremiyor" düzeltmesi (Google Gemini): Gemini 2.5 ve sonrası düşünen modeller; düşünce jetonları `maxOutputTokens` sınırına dahil. 2048 sınırında model düşünürken sınırı doldurup konuşulacak metin döndürmüyor, ya da uzun düşünme tek çağrının 30 sn'sini aşıyordu. Artık düşünme kısılıyor (2.5 Pro: 512 jeton, 2.5 Flash/Flash-Lite: kapalı, Gemini 3 ve sonrası: `thinkingLevel: low`), sınır 8192, Gemini çağrısı 45 sn bekliyor. Model düşünme ayarını tanımazsa istek bir kez ayarsız tekrarlanır.
 - Gemini araç turları bitince son turda araç çağrısı kapatılır (`functionCallingConfig: NONE`), model elindeki bilgiyle mutlaka cevap yazar. Boş yanıtta sebep (`finishReason`) yönetici bilgisinde görünür; güvenlik filtresi "yardımcı olamıyorum" cevabına döner. Düşünce jetonları kullanım sayacına eklenir.

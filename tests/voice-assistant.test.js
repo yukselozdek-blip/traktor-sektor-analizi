@@ -301,6 +301,35 @@ describe('MiniMax seslendirme rotaları (sahte sağlayıcı, DB gerektirmez)', (
         assert.equal((await call('POST /api/voice/speak', { user: { id: 8 }, body: { answer_id: id } })).statusCode, 404);
     });
 
+    it('cevap parçalara bölünür, ilk parça cevapla birlikte hazırlanır ve parça parça seslendirilir', async () => {
+        runtime = mmRuntime();
+        const long = 'Geçen ay en çok satan marka New Holland oldu. Toplam bin iki yüz adet satıldı. İkinci sırada Türk Fiat var. İsterseniz il bazında da bakabilirim.';
+        chatImpl = async () => ({ text: long, model: 'm', usage: { input: 1, output: 1 }, toolsUsed: new Set(), refused: false });
+        const before = spoken.length;
+        const ask = await call('POST /api/voice/ask', { user: { id: 11 }, voiceText: 'Kim önde?', voiceLang: 'en', body: { speak: true } });
+        chatImpl = chatOk;
+        assert.equal(ask.statusCode, 200, JSON.stringify(ask.body));
+        const parts = ask.body.speech_parts;
+        assert.ok(Array.isArray(parts) && parts.length === 2, JSON.stringify(parts));
+        assert.equal(parts[0], 'Geçen ay en çok satan marka New Holland oldu.');
+        assert.equal(parts.join(' '), long);
+        assert.equal(spoken.length, before + 1); // ilk parça hemen hazırlanmaya başladı
+        const id = ask.body.answer_id;
+        const p0 = await call('POST /api/voice/speak', { user: { id: 11 }, body: { answer_id: id, part: 0 } });
+        assert.equal(p0.statusCode, 200);
+        assert.equal(spoken.length, before + 1); // hazırlanan ses kullanıldı, ikinci çağrı yok
+        const p1 = await call('POST /api/voice/speak', { user: { id: 11 }, body: { answer_id: id, part: 1 } });
+        assert.equal(p1.statusCode, 200);
+        assert.equal(spoken[spoken.length - 1].text, parts[1]);
+        assert.equal((await call('POST /api/voice/speak', { user: { id: 11 }, body: { answer_id: id, part: 2 } })).statusCode, 400);
+        assert.equal((await call('POST /api/voice/speak', { user: { id: 11 }, body: { answer_id: id, part: 'x' } })).statusCode, 400);
+        assert.equal((await call('POST /api/voice/speak', { user: { id: 12 }, body: { answer_id: id, part: 1 } })).statusCode, 404);
+        // speak bayrağı yoksa önceden seslendirme yapılmaz
+        const n = spoken.length;
+        await call('POST /api/voice/ask', { user: { id: 11 }, voiceText: 'Selam', voiceLang: 'tr' });
+        assert.equal(spoken.length, n);
+    });
+
     it('MiniMax hata verirse 502 döner (istemci tarayıcı sesine geçer) ve anahtar yanıtta yer almaz', async () => {
         runtime = mmRuntime();
         const ask = await call('POST /api/voice/ask', { user: { id: 9 }, voiceText: 'Selam', voiceLang: 'tr' });

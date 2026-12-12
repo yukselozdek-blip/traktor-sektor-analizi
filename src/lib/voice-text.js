@@ -32,4 +32,25 @@ function buildSystemPrompt(lang, latest, persona) {
     ].filter(Boolean).join('\n\n');
 }
 
-module.exports = { toSpeechText, buildSystemPrompt, LANGS };
+// Akıcı okuma için okunacak metin parçalara bölünür: ilk parça kısa (ilk cümle) tutulur ki ses hemen başlasın,
+// sonrakiler birkaç cümlelik ~220 karakterlik parçalar. Çalınırken sıradaki parça hazırlanır.
+const CHUNK_FIRST_MIN = 40;
+const CHUNK_TARGET = 220;
+const CHUNK_MAX_PARTS = 8;
+function splitSpeechChunks(text) {
+    const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    if (!t) return [];
+    const sentences = t.match(/[^.!?。！？…]+(?:[.!?。！？…]+["'”’)]*|$)/g).map(x => x.trim()).filter(Boolean);
+    const chunks = [];
+    let cur = '';
+    for (const sen of sentences) {
+        const limit = chunks.length === 0 ? CHUNK_FIRST_MIN : CHUNK_TARGET;
+        if (!cur) { cur = sen; } else if (chunks.length === 0 ? cur.length < limit : (cur.length + 1 + sen.length) <= limit) { cur += ' ' + sen; } else { chunks.push(cur); cur = sen; }
+        if (chunks.length === 0 && cur.length >= CHUNK_FIRST_MIN) { chunks.push(cur); cur = ''; }
+    }
+    if (cur) chunks.push(cur);
+    if (chunks.length > CHUNK_MAX_PARTS) chunks.splice(CHUNK_MAX_PARTS - 1, chunks.length, chunks.slice(CHUNK_MAX_PARTS - 1).join(' '));
+    return chunks;
+}
+
+module.exports = { toSpeechText, buildSystemPrompt, splitSpeechChunks, LANGS };
