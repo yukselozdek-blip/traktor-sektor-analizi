@@ -35,7 +35,7 @@ const PROVIDERS = {
 };
 const PROVIDER_KEYS = Object.keys(PROVIDERS);
 const STT_MODES = ['browser', 'openai'];
-const TTS_MODES = ['browser', 'openai', 'minimax'];
+const TTS_MODES = ['browser', 'openai', 'minimax', 'gemini'];
 const TTS_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'];
 // MiniMax seslendirme (T2A v2). Ses kimlikleri MiniMax'in sistem ses listesinden; klonlanmış/özel sesler de yazılabilir.
 const MINIMAX_TTS_MODELS = ['speech-2.8-turbo', 'speech-2.8-hd', 'speech-2.6-turbo', 'speech-2.6-hd'];
@@ -47,7 +47,16 @@ const MINIMAX_VOICES = {
 const MINIMAX_DEFAULT_VOICES = { tr: 'Turkish_CalmWoman', en: 'English_CalmWoman', zh: 'Chinese (Mandarin)_Mature_Woman' };
 const MINIMAX_REGIONS = { global: 'https://api.minimax.io', china: 'https://api.minimaxi.com' };
 const VOICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9 ()_.\-]{0,99}$/;
-const KEY_FIELDS = [['api_key', 'clear_api_key'], ['voice_api_key', 'clear_voice_api_key'], ['minimax_api_key', 'clear_minimax_api_key']];
+// Google Gemini seslendirme (generateContent + responseModalities AUDIO). Türkçe dahil dil otomatik algılanır;
+// hız ve ton sayıyla değil, stil metniyle (speech_metadata.style) yönlendirilir.
+const GEMINI_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-pro-preview-tts'];
+const GEMINI_VOICES = ['Sulafat', 'Achird', 'Kore', 'Aoede', 'Leda', 'Despina', 'Callirrhoe', 'Autonoe', 'Erinome', 'Laomedeia',
+    'Achernar', 'Gacrux', 'Pulcherrima', 'Vindemiatrix', 'Sadachbia', 'Zephyr', 'Puck', 'Charon', 'Fenrir', 'Orus',
+    'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Algenib', 'Rasalgethi', 'Alnilam', 'Schedar', 'Zubenelgenubi', 'Sadaltager'];
+const GEMINI_PACES = ['normal', 'slow', 'fast'];
+const MAX_GEMINI_STYLE = 300;
+const KEY_FIELDS = [['api_key', 'clear_api_key'], ['voice_api_key', 'clear_voice_api_key'], ['minimax_api_key', 'clear_minimax_api_key'],
+    ['gemini_api_key', 'clear_gemini_api_key']];
 
 // Kayıtlı uç nokta adresi MiniMax'e mi ait? (api.minimax.io, api-uw.minimax.io, api.minimaxi.com ...)
 function minimaxOrigin(baseUrl) {
@@ -145,6 +154,8 @@ function createAiSettingsStore(pool) {
         const minimaxOwn = decrypt(row.minimax_api_key_enc);
         const minimaxKey = minimaxOwn || (mainMinimax ? apiKey : null);
         const minimaxHost = minimaxOwn ? (MINIMAX_REGIONS[row.minimax_region] || MINIMAX_REGIONS.global) : mainMinimax;
+        // Gemini sesi: ayrı Google anahtarı varsa o; yoksa ana sağlayıcı Gemini ise aynı Google anahtarı.
+        const geminiKey = decrypt(row.gemini_api_key_enc) || (row.provider === 'gemini' ? apiKey : null);
         const configured = !!(row.enabled && apiKey && row.model && PROVIDERS[row.provider]
             && (!PROVIDERS[row.provider].needs_base_url || row.base_url));
         return {
@@ -158,7 +169,15 @@ function createAiSettingsStore(pool) {
             webSearch: !!row.web_search && !!(PROVIDERS[row.provider] && PROVIDERS[row.provider].web_search),
             sttMode: row.stt_mode === 'openai' && voiceKey ? 'openai' : 'browser',
             ttsMode: row.tts_mode === 'openai' && voiceKey ? 'openai'
-                : (row.tts_mode === 'minimax' && minimaxKey && minimaxHost ? 'minimax' : 'browser'),
+                : (row.tts_mode === 'minimax' && minimaxKey && minimaxHost ? 'minimax'
+                    : (row.tts_mode === 'gemini' && geminiKey ? 'gemini' : 'browser')),
+            geminiTts: {
+                key: geminiKey,
+                model: GEMINI_TTS_MODELS.includes(row.gemini_tts_model) ? row.gemini_tts_model : GEMINI_TTS_MODELS[0],
+                voice: GEMINI_VOICES.includes(row.gemini_voice) ? row.gemini_voice : GEMINI_VOICES[0],
+                pace: GEMINI_PACES.includes(row.gemini_pace) ? row.gemini_pace : 'normal',
+                style: row.gemini_style || ''
+            },
             minimaxTts: {
                 key: minimaxKey,
                 host: minimaxHost,
@@ -181,6 +200,7 @@ function createAiSettingsStore(pool) {
         const keyBroken = !!(row.api_key_enc && !decrypt(row.api_key_enc));
         const voiceBroken = !!(row.voice_api_key_enc && !decrypt(row.voice_api_key_enc));
         const mmBroken = !!(row.minimax_api_key_enc && !decrypt(row.minimax_api_key_enc));
+        const gmBroken = !!(row.gemini_api_key_enc && !decrypt(row.gemini_api_key_enc));
         // Ayrı OpenAI ses anahtarı ana anahtarın aynısıysa ve ana sağlayıcı OpenAI değilse, OpenAI ses seçenekleri çalışmaz.
         const voicePlain = row.voice_api_key_enc && !voiceBroken ? decrypt(row.voice_api_key_enc) : null;
         const mainPlain = row.api_key_enc && !keyBroken ? decrypt(row.api_key_enc) : null;
@@ -210,6 +230,14 @@ function createAiSettingsStore(pool) {
             minimax_voice_tr: row.minimax_voice_tr || MINIMAX_DEFAULT_VOICES.tr,
             minimax_voice_en: row.minimax_voice_en || MINIMAX_DEFAULT_VOICES.en,
             minimax_voice_zh: row.minimax_voice_zh || MINIMAX_DEFAULT_VOICES.zh,
+            gemini_api_key_set: !!row.gemini_api_key_enc && !gmBroken,
+            gemini_api_key_masked: row.gemini_api_key_enc && !gmBroken ? '••••' + (row.gemini_api_key_last4 || '') : '',
+            gemini_api_key_unreadable: gmBroken,
+            gemini_main_key_usable: !!(row.provider === 'gemini' && row.api_key_enc && !keyBroken),
+            gemini_tts_model: GEMINI_TTS_MODELS.includes(row.gemini_tts_model) ? row.gemini_tts_model : GEMINI_TTS_MODELS[0],
+            gemini_voice: GEMINI_VOICES.includes(row.gemini_voice) ? row.gemini_voice : GEMINI_VOICES[0],
+            gemini_pace: GEMINI_PACES.includes(row.gemini_pace) ? row.gemini_pace : 'normal',
+            gemini_style: row.gemini_style || '',
             daily_limit: row.daily_limit == null ? 50 : Number(row.daily_limit),
             persona: row.persona || '',
             updated_at: row.updated_at || null
@@ -282,6 +310,23 @@ function createAiSettingsStore(pool) {
             if (!VOICE_ID_RE.test(v)) return { error: 'Ses kimliği yalnızca harf, rakam, boşluk ve ( ) _ . - içerebilir' };
             out[f] = v;
         }
+        if (b.gemini_tts_model !== undefined) {
+            if (!GEMINI_TTS_MODELS.includes(b.gemini_tts_model)) return { error: 'Geçersiz Gemini ses modeli' };
+            out.gemini_tts_model = b.gemini_tts_model;
+        }
+        if (b.gemini_voice !== undefined) {
+            if (!GEMINI_VOICES.includes(b.gemini_voice)) return { error: 'Geçersiz Gemini sesi' };
+            out.gemini_voice = b.gemini_voice;
+        }
+        if (b.gemini_pace !== undefined) {
+            if (!GEMINI_PACES.includes(b.gemini_pace)) return { error: 'Geçersiz konuşma hızı' };
+            out.gemini_pace = b.gemini_pace;
+        }
+        if (b.gemini_style !== undefined) {
+            const st = String(b.gemini_style || '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim();
+            if (st.length > MAX_GEMINI_STYLE) return { error: `Ses tarzı en fazla ${MAX_GEMINI_STYLE} karakter olabilir` };
+            out.gemini_style = st;
+        }
         if (b.daily_limit !== undefined) {
             const n = Number(b.daily_limit);
             if (!Number.isInteger(n) || n < 0 || n > 10000) return { error: 'Günlük limit 0 ile 10000 arasında tam sayı olmalı' };
@@ -324,5 +369,6 @@ function createAiSettingsStore(pool) {
 module.exports = {
     createAiSettingsStore, PROVIDERS, PROVIDER_KEYS, TTS_VOICES, STT_MODES, TTS_MODES,
     MINIMAX_TTS_MODELS, MINIMAX_VOICES, MINIMAX_DEFAULT_VOICES, MINIMAX_REGIONS, minimaxOrigin,
+    GEMINI_TTS_MODELS, GEMINI_VOICES, GEMINI_PACES,
     encrypt, decrypt, validateBaseUrl, redactSecrets
 };

@@ -352,4 +352,52 @@ async function speakMinimax(opts, text, fetchImpl = fetch) {
     return { audio: Buffer.from(hex, 'hex'), characters: Number.isFinite(chars) ? chars : text.length };
 }
 
-module.exports = { runChat, transcribe, speak, speakMinimax, ProviderError, isNewClaude, stripThink };
+// Google Gemini seslendirme. Dil metinden algılanır (Türkçe dahil); hız/ton stil metniyle verilir.
+const GEMINI_BASE_STYLE = 'Speak in a warm, friendly and natural conversational tone, like a knowledgeable advisor chatting with a friend.';
+const GEMINI_PACE_STYLE = { normal: '', slow: 'Speak slowly and clearly.', fast: 'Speak at a brisk but clear pace.' };
+const GEMINI_TTS_MAX_CHARS = 4000;
+function geminiStyle(opts) {
+    return [GEMINI_BASE_STYLE, GEMINI_PACE_STYLE[opts.pace] || '', String(opts.style || '').replace(/[<>]/g, ' ').trim()]
+        .filter(Boolean).join(' ');
+}
+// 16 bit mono PCM'i WAV kabına koyar (bazı modeller/akışlar ham audio/L16 döndürür).
+function pcmToWav(pcm, sampleRate) {
+    const rate = Number.isInteger(sampleRate) && sampleRate > 0 ? sampleRate : 24000;
+    const h = Buffer.alloc(44);
+    h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVE', 8);
+    h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+    h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+    h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
+    return Buffer.concat([h, pcm]);
+}
+async function speakGemini(opts, text, fetchImpl = fetch) {
+    const clean = String(text == null ? '' : text).replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, GEMINI_TTS_MAX_CHARS);
+    if (!clean) throw new ProviderError(400, 'okunacak metin boş');
+    const model = encodeURIComponent(opts.model);
+    const data = await postJson(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        { 'x-goog-api-key': opts.key }, {
+            contents: [{ role: 'user', parts: [{ text: clean, speech_metadata: { style: geminiStyle(opts) } }] }],
+            generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: { voiceConfig: { voice: opts.voice } }
+            }
+        }, fetchImpl, opts.key, 60000);
+    const cand = data && Array.isArray(data.candidates) ? data.candidates[0] : null;
+    const parts = cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+    const part = parts.find(p => p && p.inlineData && typeof p.inlineData.data === 'string');
+    if (!part) {
+        const why = (data && data.promptFeedback && data.promptFeedback.blockReason) || (cand && cand.finishReason) || 'yanıt boş';
+        throw new ProviderError(502, scrubKey(`Gemini ses verisi gelmedi (${why})`, opts.key));
+    }
+    let audio = Buffer.from(part.inlineData.data, 'base64');
+    if (!audio.length) throw new ProviderError(502, 'Gemini ses verisi boş');
+    const mime = String(part.inlineData.mimeType || '').toLowerCase();
+    if (audio.slice(0, 4).toString('latin1') !== 'RIFF') {
+        if (mime && !/l16|pcm/.test(mime)) throw new ProviderError(502, scrubKey(`Gemini beklenmeyen ses biçimi: ${mime.slice(0, 60)}`, opts.key));
+        const m = /rate=(\d+)/.exec(mime);
+        audio = pcmToWav(audio, m ? Number(m[1]) : 24000);
+    }
+    return { audio, mime: 'audio/wav', characters: clean.length };
+}
+
+module.exports = { runChat, transcribe, speak, speakMinimax, speakGemini, pcmToWav, geminiStyle, ProviderError, isNewClaude, stripThink };

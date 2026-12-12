@@ -4,7 +4,8 @@
 // Müşteri akışı: tarayıcı konuşmayı yazıya çevirir (ya da ses kaydını /api/voice/transcribe'a yollar),
 // /api/voice/ask yöneticinin seçtiği modeli çağırır; model uygulama verisi için mevcut asistan motorunu
 // (resolveAssistantQuestion) "query_app_data" aracı olarak, dünya bilgisi için web aramasını kullanır.
-// Cevap tarayıcıda sesli okunur (ya da /api/voice/speak ile sunucuda OpenAI veya MiniMax sesiyle; hata olursa tarayıcı sesi).
+// Cevap tarayıcıda sesli okunur (ya da /api/voice/speak ile sunucuda OpenAI, MiniMax veya Google Gemini sesiyle; hata olursa tarayıcı sesi).
+// Türkçe cevaplar okunmadan önce düzeltilir (tr-speech): sayılar, aralıklar, birimler ve okunuş sözlüğündeki marka/model adları.
 // Yönetici modeli/anahtarı girmediyse asistan mevcut motorla (yalnızca uygulama verisi) çalışmaya devam eder.
 //
 // Güvenlik: oturum + paket özelliği + AI kotası + dakikalık hız sınırı + günlük limit. Anahtarlar istemciye
@@ -14,12 +15,15 @@ const rateLimit = require('express-rate-limit');
 const { logRouteError } = require('../lib/log-error');
 const { logAdminAudit } = require('../lib/admin-audit');
 const { requirePermission } = require('../middleware/permissions');
-const { createAiSettingsStore, PROVIDERS, TTS_VOICES, MINIMAX_TTS_MODELS, MINIMAX_VOICES, MINIMAX_REGIONS, redactSecrets } = require('../lib/ai-settings');
+const { createAiSettingsStore, PROVIDERS, TTS_VOICES, MINIMAX_TTS_MODELS, MINIMAX_VOICES, MINIMAX_REGIONS,
+    GEMINI_TTS_MODELS, GEMINI_VOICES, GEMINI_PACES, redactSecrets } = require('../lib/ai-settings');
+const { normalizeTurkishSpeech } = require('../lib/tr-speech');
+const { createPronunciationStore, validateEntry } = require('../lib/pronunciations');
 
 // Sağlayıcı hata ayrıntısını kayda/yöneticiye göstermeden önce temizler: kayıtlı anahtarlar her zaman gizlenir.
 function safeDetail(detail, cfg) {
     let out = String(redactSecrets(detail) == null ? '' : redactSecrets(detail));
-    const keys = cfg ? [cfg.apiKey, cfg.voiceKey, cfg.minimaxTts && cfg.minimaxTts.key] : [];
+    const keys = cfg ? [cfg.apiKey, cfg.voiceKey, cfg.minimaxTts && cfg.minimaxTts.key, cfg.geminiTts && cfg.geminiTts.key] : [];
     for (const k of keys) if (k && String(k).length >= 8) out = out.split(String(k)).join('***');
     return out.replace(/\s+/g, ' ').trim().slice(0, 300);
 }
@@ -45,7 +49,9 @@ const MAX_SESSIONS = 5000;
 const ANSWER_TTL_MS = 15 * 60 * 1000;
 const MAX_SPEAK_PER_ANSWER = 2;
 const MAX_SPEAK_CHARS = 3000;
-const SERVER_TTS = ['openai', 'minimax'];
+const SERVER_TTS = ['openai', 'minimax', 'gemini'];
+const TEST_VOICE_PROVIDERS = { minimax: 'MiniMax', gemini: 'Google Gemini' };
+const MAX_PREVIEW_CHARS = 1000;
 const VOICE_SAMPLES = {
     tr: 'Merhaba, ben Tarım Traktör asistanıyım. Traktör pazarıyla ilgili sorularınızı yanıtlayabilirim.',
     en: 'Hello, I am the Tarım Traktör assistant. I can answer your questions about the tractor market.',
@@ -58,15 +64,35 @@ module.exports = function registerVoiceAssistant(app, ctx) {
     const store = ctx.aiSettingsStore || createAiSettingsStore(pool);
     const runChat = ctx.runChat || providers.runChat;
     const speakMinimax = ctx.speakMinimax || providers.speakMinimax;
+    const speakGemini = ctx.speakGemini || providers.speakGemini;
+    const lexicon = ctx.pronunciationStore || createPronunciationStore(pool);
 
-    // Sunucu tarafı seslendirme: yöneticinin seçtiği sağlayıcı. Döner: mp3 Buffer.
-    async function synthesize(cfg, text, lang) {
-        if (cfg.ttsMode === 'minimax') {
-            const m = cfg.minimaxTts;
-            const r = await speakMinimax({ key: m.key, host: m.host, model: m.model, voiceId: m.voices[lang] || m.voices.tr, lang }, text);
-            return r.audio;
+    // Okunacak metin: Türkçede sayılar/birimler/kısaltmalar yazıya, marka ve model adları sözlükteki okunuşa çevrilir.
+    // Hangi ses kullanılırsa kullanılsın (tarayıcı, OpenAI, MiniMax, Gemini) aynı metin okunur.
+    async function toSpoken(text, lang) {
+        if (lang !== 'tr') return text;
+        try {
+            return normalizeTurkishSpeech(text, { lang, compiled: await lexicon.compiled() }) || text;
+        } catch (err) {
+            console.error('voice speech normalize error:', err && err.message);
+            return text;
         }
-        return providers.speak(cfg.voiceKey, text, cfg.ttsVoice);
+    }
+
+    // Sunucu tarafı seslendirme: yöneticinin seçtiği sağlayıcı. Döner: { audio, mime }.
+    async function synthesize(cfg, text, lang, mode) {
+        const m = mode || cfg.ttsMode;
+        if (m === 'minimax') {
+            const mm = cfg.minimaxTts;
+            const r = await speakMinimax({ key: mm.key, host: mm.host, model: mm.model, voiceId: mm.voices[lang] || mm.voices.tr, lang }, text);
+            return { audio: r.audio, mime: 'audio/mpeg' };
+        }
+        if (m === 'gemini') {
+            const g = cfg.geminiTts;
+            const r = await speakGemini({ key: g.key, model: g.model, voice: g.voice, pace: g.pace, style: g.style, lang }, text);
+            return { audio: r.audio, mime: r.mime || 'audio/wav' };
+        }
+        return { audio: await providers.speak(cfg.voiceKey, text, cfg.ttsVoice), mime: 'audio/mpeg' };
     }
     const featureGate = () => requireFeature('ai_insights', 'ai_insights_limited');
 
@@ -218,8 +244,9 @@ module.exports = function registerVoiceAssistant(app, ctx) {
 
                 await recordAiUsage(uid, 'voice_assistant', String(model).slice(0, 80), usage.input, usage.output, req);
                 pushHistory(uid, text, answer);
-                const answerId = rememberAnswer(uid, answer, lang);
-                res.json({ ok: true, answer, answer_id: answerId, lang, used, elapsed_ms: Date.now() - t0 });
+                const speech = await toSpoken(answer, lang);
+                const answerId = rememberAnswer(uid, speech, lang);
+                res.json({ ok: true, answer, speech, answer_id: answerId, lang, used, elapsed_ms: Date.now() - t0 });
             } catch (err) {
                 if (err instanceof providers.ProviderError) {
                     const detail = safeDetail(err.detail, cfg);
@@ -260,13 +287,13 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             const cfg = await store.getRuntime();
             if (!cfg.configured || !SERVER_TTS.includes(cfg.ttsMode)) return res.status(409).json({ ok: false, error: 'Sunucu tarafı seslendirme kapalı' });
             a.spoken++;
-            const audio = await synthesize(cfg, a.text.slice(0, MAX_SPEAK_CHARS), a.lang);
-            res.set('Content-Type', 'audio/mpeg');
+            const out = await synthesize(cfg, a.text.slice(0, MAX_SPEAK_CHARS), a.lang);
+            res.set('Content-Type', out.mime);
             res.set('Cache-Control', 'no-store');
-            res.send(audio);
+            res.send(out.audio);
         } catch (err) {
             if (err instanceof providers.ProviderError) {
-                console.error(`voice speak provider error: mode=tts status=${err.status} detail=${safeDetail(err.detail, null)}`);
+                console.error(`voice speak provider error: mode=tts status=${err.status} detail=${safeDetail(err.detail, await store.getRuntime().catch(() => null))}`);
                 return res.status(502).json({ ok: false, error: 'Cevap seslendirilemedi' });
             }
             logRouteError(req, err, 'POST /api/voice/speak');
@@ -287,7 +314,10 @@ module.exports = function registerVoiceAssistant(app, ctx) {
         tts_voices: TTS_VOICES,
         minimax_tts_models: MINIMAX_TTS_MODELS,
         minimax_voices: MINIMAX_VOICES,
-        minimax_regions: Object.keys(MINIMAX_REGIONS)
+        minimax_regions: Object.keys(MINIMAX_REGIONS),
+        gemini_tts_models: GEMINI_TTS_MODELS,
+        gemini_voices: GEMINI_VOICES,
+        gemini_paces: GEMINI_PACES
     });
     const adminVoiceLimiter = userLimiter('admin-voice-test', 10, 'Çok fazla ses denemesi. Bir dakika sonra tekrar deneyin.');
 
@@ -349,27 +379,126 @@ module.exports = function registerVoiceAssistant(app, ctx) {
         }
     });
 
-    // Kayıtlı MiniMax ses ayarlarıyla kısa bir örnek cümle seslendirir (sağlayıcıda çok küçük bir ücret doğurur).
+    // Kayıtlı MiniMax veya Gemini ses ayarlarıyla kısa bir örnek cümle seslendirir (sağlayıcıda çok küçük bir ücret doğurur).
     app.post('/api/admin/console/ai-settings/test-voice', authMiddleware, requirePermission('ai.manage'), adminVoiceLimiter, async (req, res) => {
+        let cfg = null;
+        const b = req.body || {};
+        const lang = LANGS[b.lang] ? b.lang : 'tr';
+        let provider = 'minimax';
         try {
-            const lang = req.body && LANGS[req.body.lang] ? req.body.lang : 'tr';
-            const cfg = await store.getRuntime();
-            const m = cfg.minimaxTts;
-            if (!m || !m.key || !m.host) {
-                return res.status(400).json({ ok: false, error: 'MiniMax anahtarı yok. Ana sağlayıcı MiniMax değilse ayrı bir MiniMax anahtarı girip kaydedin.' });
+            cfg = await store.getRuntime();
+            provider = TEST_VOICE_PROVIDERS[b.provider] ? b.provider : (cfg.ttsMode === 'gemini' ? 'gemini' : 'minimax');
+            let detail;
+            if (provider === 'gemini') {
+                const g = cfg.geminiTts;
+                if (!g || !g.key) {
+                    return res.status(400).json({ ok: false, error: 'Google anahtarı yok. Ana sağlayıcı Google Gemini değilse ayrı bir Google (Gemini) anahtarı girip kaydedin.' });
+                }
+                detail = { model: g.model, voice: g.voice, pace: g.pace };
+            } else {
+                const m = cfg.minimaxTts;
+                if (!m || !m.key || !m.host) {
+                    return res.status(400).json({ ok: false, error: 'MiniMax anahtarı yok. Ana sağlayıcı MiniMax değilse ayrı bir MiniMax anahtarı girip kaydedin.' });
+                }
+                detail = { model: m.model, voice: m.voices[lang] };
             }
-            const voiceId = m.voices[lang];
-            const r = await speakMinimax({ key: m.key, host: m.host, model: m.model, voiceId, lang }, VOICE_SAMPLES[lang]);
-            await logAdminAudit(pool, req, 'ai_settings.test_voice', 'ai_settings', '1', { ok: true, model: m.model, voice: voiceId, lang });
-            res.set('Content-Type', 'audio/mpeg');
+            const out = await synthesize(cfg, await toSpoken(VOICE_SAMPLES[lang], lang), lang, provider);
+            await logAdminAudit(pool, req, 'ai_settings.test_voice', 'ai_settings', '1', Object.assign({ ok: true, provider, lang }, detail));
+            res.set('Content-Type', out.mime);
             res.set('Cache-Control', 'no-store');
-            res.send(r.audio);
+            res.send(out.audio);
         } catch (err) {
             if (err instanceof providers.ProviderError) {
-                return res.status(502).json({ ok: false, error: `MiniMax ${err.status} döndü: ${redactSecrets(err.detail)}` });
+                return res.status(502).json({ ok: false, error: `${TEST_VOICE_PROVIDERS[provider]} ${err.status} döndü: ${safeDetail(err.detail, cfg)}` });
             }
             logRouteError(req, err, 'POST /api/admin/console/ai-settings/test-voice');
             res.status(500).json({ ok: false, error: 'Sunucu hatası' });
+        }
+    });
+
+    // ---------- yönetim paneli: Türkçe okunuş sözlüğü ----------
+    const lexAdmin = [authMiddleware, requirePermission('ai.manage')];
+    const idOk = id => /^\d{1,9}$/.test(String(id));
+
+    app.get('/api/admin/console/ai-pronunciations', ...lexAdmin, async (req, res) => {
+        try {
+            res.json({ items: await lexicon.list() });
+        } catch (err) {
+            logRouteError(req, err, 'GET /api/admin/console/ai-pronunciations');
+            res.status(500).json({ error: 'Sunucu hatası' });
+        }
+    });
+
+    app.post('/api/admin/console/ai-pronunciations', ...lexAdmin, async (req, res) => {
+        try {
+            const v = validateEntry(req.body, false);
+            if (v.error) return res.status(400).json({ error: v.error });
+            const r = await lexicon.create(v.entry, req.user.id);
+            if (r.error) return res.status(r.conflict ? 409 : 400).json({ error: r.error });
+            await logAdminAudit(pool, req, 'ai_pronunciation.create', 'ai_pronunciations', String(r.row.id), { term: r.row.term });
+            res.status(201).json({ item: r.row });
+        } catch (err) {
+            logRouteError(req, err, 'POST /api/admin/console/ai-pronunciations');
+            res.status(500).json({ error: 'Sunucu hatası' });
+        }
+    });
+
+    // Sağlayıcı çağrısı yapmadan, metnin nasıl okunacağını gösterir (ücretsiz).
+    app.post('/api/admin/console/ai-pronunciations/preview', ...lexAdmin, async (req, res) => {
+        try {
+            const raw = req.body && req.body.text;
+            if (typeof raw !== 'string' || !raw.trim()) return res.status(400).json({ error: 'Denenecek metni yazın' });
+            const text = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, MAX_PREVIEW_CHARS);
+            res.json({ text, speech: await toSpoken(text, 'tr') });
+        } catch (err) {
+            logRouteError(req, err, 'POST /api/admin/console/ai-pronunciations/preview');
+            res.status(500).json({ error: 'Sunucu hatası' });
+        }
+    });
+
+    // Uygulama verisinden öneri: en çok satan modellerin adları ve otomatik okunuşları (sözlükte olmayanlar).
+    app.get('/api/admin/console/ai-pronunciations/suggestions', ...lexAdmin, async (req, res) => {
+        try {
+            const [rows, items] = await Promise.all([lexicon.suggestFromData(40), lexicon.list()]);
+            const known = new Set(items.map(i => i.term.toLocaleLowerCase('tr-TR')));
+            const out = [];
+            for (const r of rows) {
+                if (known.has(String(r.model).toLocaleLowerCase('tr-TR'))) continue;
+                out.push({ brand: r.brand, model: r.model, qty: r.qty, auto: await toSpoken(r.model, 'tr') });
+            }
+            res.json({ items: out.slice(0, 30) });
+        } catch (err) {
+            logRouteError(req, err, 'GET /api/admin/console/ai-pronunciations/suggestions');
+            res.status(500).json({ error: 'Sunucu hatası' });
+        }
+    });
+
+    app.put('/api/admin/console/ai-pronunciations/:id', ...lexAdmin, async (req, res) => {
+        try {
+            if (!idOk(req.params.id)) return res.status(400).json({ error: 'Geçersiz kayıt' });
+            const v = validateEntry(req.body, true);
+            if (v.error) return res.status(400).json({ error: v.error });
+            const r = await lexicon.update(req.params.id, v.entry, req.user.id);
+            if (r.notFound) return res.status(404).json({ error: 'Kayıt bulunamadı' });
+            if (r.error) return res.status(r.conflict ? 409 : 400).json({ error: r.error });
+            await logAdminAudit(pool, req, 'ai_pronunciation.update', 'ai_pronunciations', String(r.row.id), { term: r.row.term, fields: Object.keys(v.entry) });
+            res.json({ item: r.row });
+        } catch (err) {
+            logRouteError(req, err, 'PUT /api/admin/console/ai-pronunciations/:id');
+            res.status(500).json({ error: 'Sunucu hatası' });
+        }
+    });
+
+    app.delete('/api/admin/console/ai-pronunciations/:id', ...lexAdmin, async (req, res) => {
+        try {
+            if (!idOk(req.params.id)) return res.status(400).json({ error: 'Geçersiz kayıt' });
+            const row = await lexicon.remove(req.params.id);
+            if (!row) return res.status(404).json({ error: 'Kayıt bulunamadı' });
+            await logAdminAudit(pool, req, 'ai_pronunciation.delete', 'ai_pronunciations', String(row.id), { term: row.term });
+            res.json({ ok: true });
+        } catch (err) {
+            logRouteError(req, err, 'DELETE /api/admin/console/ai-pronunciations/:id');
+            res.status(500).json({ error: 'Sunucu hatası' });
         }
     });
 
