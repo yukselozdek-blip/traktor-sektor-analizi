@@ -1,0 +1,235 @@
+'use strict';
+// Yönetim paneli aylık TÜİK yüklemesi (/api/admin/console/tuik/*): yetki, önizleme, tek işlemle yazma,
+// aynı ayın yeniden yüklenmesi, hata durumunda geri alma, eşleştirme kurallarının sonraki aya uygulanması,
+// denetim kaydı ve toplu içe aktarmanın (import-tuik.js) aylık veriyi koruması.
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const xlsx = require('xlsx');
+const { startServer, SKIP_DB, SKIP_REASON } = require('./helpers');
+const { provinces } = require('../database/seed-data');
+
+const SAMPLE = path.join(__dirname, 'fixtures', 'tuik', 'tarmak_2021_11_ornek.tsv');
+const HEADER = ['YIL', 'AY', 'İL KODU', 'İL ADI', 'TAŞIT CİNSİ', 'MARKA', 'TİP', 'YAKIT TÜRÜ', 'KULLANIM AMACI', 'MODEL YILI', 'MOTOR SİLİNDİR HACMİ', 'RENK', 'SAYI'];
+const row = (o = {}) => {
+    const base = { YIL: 2021, AY: 12, 'İL KODU': 1, 'İL ADI': 'ADANA', 'TAŞIT CİNSİ': 'TRAKTÖR', MARKA: 'BAŞAK', 'TİP': '2075 BK (KABİNLİ, 4WD)',
+        'YAKIT TÜRÜ': 'DİZEL', 'KULLANIM AMACI': 'HUSUSİ', 'MODEL YILI': 2021, 'MOTOR SİLİNDİR HACMİ': 3142, RENK: 'KIRMIZI', SAYI: 3 };
+    const v = { ...base, ...o };
+    return HEADER.map(h => v[h]);
+};
+function xlsxFile(title, rows) {
+    const wb = xlsx.utils.book_new();
+    xlsx.utils.book_append_sheet(wb, xlsx.utils.aoa_to_sheet([[title], [], HEADER, ...rows]), 'TARMAK');
+    return xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+}
+
+describe('aylık TÜİK yükleme (tuik-import)', { skip: SKIP_DB && SKIP_REASON }, () => {
+    let s, superUser, admin;
+    const sample = fs.readFileSync(SAMPLE);
+
+    const upload = (step, buf, token, query = '') => s.api('POST', `/api/admin/console/tuik/${step}${query}`, {
+        token, rawBody: buf, headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent('tarmak_202111.tsv') }
+    });
+    const commitQuery = (summary, extra = '') =>
+        `?sha=${summary.file.sha256}&units=${summary.totals.importedUnits}&unmatched=${summary.unmatchedCount}${extra}`;
+    const count = async (sql, params = []) => Number((await s.pool.query(sql, params)).rows[0].n);
+
+    before(async () => {
+        s = await startServer();
+        superUser = await s.createUserWithToken({ role: 'admin' });
+        await s.pool.query('UPDATE users SET is_superuser = true WHERE id = $1', [superUser.id]);
+        admin = await s.createUserWithToken({ role: 'admin' });
+        for (const p of provinces) {
+            await s.pool.query(`INSERT INTO provinces (name, plate_code, region) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [p.name, p.plate_code, p.region]);
+        }
+        // Küçük teknik katalog (örnek dosyadaki bazı tipler)
+        await s.pool.query(`INSERT INTO teknik_veri (marka, model, tuik_model_adi, motor_gucu_hp, koruma, cekis_tipi, vites_sayisi, kullanim_alani) VALUES
+            ('BAŞAK', '2075 BK', '2075 BK (KABİNLİ, 4WD)', 72, 'Kabin', '4wd', '16+8', 'Tarla'),
+            ('DEUTZ', '5125', '5125 E', 125, 'Kabin', '4wd', '', 'Tarla'),
+            ('DİGER', 'DİGER', 'DİGER', NULL, '', '', '', '')`);
+        // Geçmiş: Ekim 2021 (önceki ay) ve toplu içe aktarmadan gelmiş eski bir Kasım 2021 kaydı
+        await s.pool.query(`INSERT INTO tuik_veri (marka, tuik_model_adi, tescil_yil, tescil_ay, sehir_kodu, sehir_adi, satis_adet) VALUES
+            ('BAŞAK', '2075 BK (KABİNLİ, 4WD)', 2021, 10, 1, 'ADANA', 2000),
+            ('BAŞAK', '2075 BK (KABİNLİ, 4WD)', 2021, 11, 1, 'ADANA', 999)`);
+        const b = (await s.pool.query(`INSERT INTO brands (name, slug) VALUES ('BAŞAK', 'basak-tuik-test') ON CONFLICT DO NOTHING RETURNING id`)).rows[0];
+        const brandId = b ? b.id : (await s.pool.query(`SELECT id FROM brands WHERE name = 'BAŞAK'`)).rows[0].id;
+        await s.pool.query(`INSERT INTO sales_data (brand_id, year, month, quantity, data_source) VALUES ($1, 2021, 11, 999, 'TuikRapor_Excel'), ($1, 2021, 11, 7, 'TurkTractor')`, [brandId]);
+    });
+    after(async () => { if (s) await s.stop(); });
+
+    it('1. yalnızca superuser: yönetici ve oturumsuz istek reddedilir', async () => {
+        assert.equal((await s.api('GET', '/api/admin/console/tuik/status')).status, 401);
+        assert.equal((await s.api('GET', '/api/admin/console/tuik/status', { token: admin.token })).status, 403);
+        assert.equal((await upload('preview', sample, admin.token)).status, 403);
+        assert.equal((await s.api('POST', '/api/admin/console/tuik/rules/brand', { token: admin.token, body: { raw: 'X', action: 'exclude' } })).status, 403);
+        const ok = await s.api('GET', '/api/admin/console/tuik/status', { token: superUser.token });
+        assert.equal(ok.status, 200, ok.text);
+    });
+
+    it('2. önizleme hiçbir şey yazmaz; eşleşmeyenleri, mevcut ayı ve karşılaştırmayı gösterir', async () => {
+        const before = await count('SELECT COUNT(*) AS n FROM tuik_veri');
+        const r = await upload('preview', sample, superUser.token);
+        assert.equal(r.status, 200, r.text);
+        const sm = r.json.summary;
+        assert.equal(sm.totals.fileUnits, 2091);
+        assert.equal(sm.totals.excludedUnits, 40);
+        assert.equal(sm.totals.importedUnits, 2051);
+        assert.equal(sm.errorCount, 0);
+        assert.ok(sm.unmatchedCount > 0);
+        assert.ok(sm.unmatchedModels.some(u => u.brand === 'DEUTZ' && u.raw === '5125'));
+        const c = sm.compare[0];
+        assert.equal(c.existing.units, 999);
+        assert.equal(c.prev.units, 2000);
+        assert.ok(sm.warnings.some(w => /zaten var/.test(w)));
+        assert.ok(sm.warnings.some(w => /TurkTractor/.test(w)));
+        assert.equal(await count('SELECT COUNT(*) AS n FROM tuik_veri'), before);
+        assert.equal(await count('SELECT COUNT(*) AS n FROM tuik_imports'), 0);
+    });
+
+    it('3. eşleşmeyen varken onaysız yazılmaz; yanlış dosya/özetle yazılmaz', async () => {
+        const sm = (await upload('preview', sample, superUser.token)).json.summary;
+        const r = await upload('commit', sample, superUser.token, commitQuery(sm));
+        assert.equal(r.status, 409, r.text);
+        const wrongSha = await upload('commit', sample, superUser.token, `?sha=${'a'.repeat(64)}&units=${sm.totals.importedUnits}&unmatched=${sm.unmatchedCount}&allow_unmatched=1`);
+        assert.equal(wrongSha.status, 409);
+        const wrongUnits = await upload('commit', sample, superUser.token, `?sha=${sm.file.sha256}&units=1&unmatched=${sm.unmatchedCount}&allow_unmatched=1`);
+        assert.equal(wrongUnits.status, 409);
+        assert.equal((await upload('commit', sample, superUser.token)).status, 400);
+        assert.equal(await count('SELECT COUNT(*) AS n FROM tuik_imports'), 0);
+    });
+
+    it('4. kural tanımlanır: katalogda olmayan hedef reddedilir; takma ad ve yeni model kaydedilir, denetlenir', async () => {
+        const bad = await s.api('POST', '/api/admin/console/tuik/rules/model', { token: superUser.token, body: { brand: 'DEUTZ', raw: '5125', action: 'alias', target: 'YOK' } });
+        assert.equal(bad.status, 400);
+        const a = await s.api('POST', '/api/admin/console/tuik/rules/model', { token: superUser.token, body: { brand: 'deutz', raw: '5125', action: 'alias', target: '5125 e' } });
+        assert.equal(a.status, 200, a.text);
+        assert.equal(a.json.rule.target_model, '5125 E');
+        const n = await s.api('POST', '/api/admin/console/tuik/rules/model', {
+            token: superUser.token, body: { brand: 'KUBOTA', raw: 'M7040', action: 'new', teknik: { motor_gucu_hp: '70', cekis_tipi: '4wd', koruma: 'Kabin' } }
+        });
+        assert.equal(n.status, 400, 'KUBOTA bu küçük katalogda yok');
+        const nb = await s.api('POST', '/api/admin/console/tuik/rules/brand', { token: superUser.token, body: { raw: 'KUBOTA', action: 'new' } });
+        assert.equal(nb.status, 200, nb.text);
+        const n2 = await s.api('POST', '/api/admin/console/tuik/rules/model', {
+            token: superUser.token, body: { brand: 'KUBOTA', raw: 'M7040', action: 'new', teknik: { motor_gucu_hp: '70', cekis_tipi: '4wd', koruma: 'Kabin' } }
+        });
+        assert.equal(n2.status, 200, n2.text);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM teknik_veri WHERE kaynak = 'panel' AND tuik_model_adi = 'M7040' AND motor_gucu_hp = 70`), 1);
+        const rules = await s.api('GET', '/api/admin/console/tuik/rules', { token: superUser.token });
+        assert.equal(rules.json.modelRules.length, 2);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM admin_audit_log WHERE action LIKE 'tuik.rule.%'`), 3);
+        const cat = await s.api('GET', '/api/admin/console/tuik/catalog?brand=Deutz', { token: superUser.token });
+        assert.deepEqual(cat.json.models.map(m => m.name), ['5125 E']);
+    });
+
+    it('5. onaylı yazma: ay tamamen değiştirilir, TÜİK dışı kaynak korunur, toplamlar tutar, denetim kaydı yazılır', async () => {
+        const sm = (await upload('preview', sample, superUser.token)).json.summary;
+        assert.ok(sm.ruleHits.model > 0);
+        const r = await upload('commit', sample, superUser.token, commitQuery(sm, '&allow_unmatched=1'));
+        assert.equal(r.status, 200, r.text);
+        assert.equal(r.json.result.importedUnits, 2051);
+        assert.equal(r.json.result.replacedUnits, 999);
+        assert.equal(await count('SELECT SUM(satis_adet) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 11'), 2051);
+        assert.equal(await count('SELECT SUM(satis_adet) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 10'), 2000);
+        assert.equal(await count(`SELECT SUM(quantity) AS n FROM sales_data WHERE year = 2021 AND month = 11 AND data_source = 'TUIK_Aylik'`), 2051);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM sales_data WHERE year = 2021 AND month = 11 AND data_source = 'TuikRapor_Excel'`), 0);
+        assert.equal(await count(`SELECT SUM(quantity) AS n FROM sales_data WHERE year = 2021 AND month = 11 AND data_source = 'TurkTractor'`), 7);
+        // Kural uygulanmış: DEUTZ 5125 katalog adıyla, ham adı korunarak
+        assert.ok(await count(`SELECT COUNT(*) AS n FROM tuik_veri WHERE marka = 'DEUTZ' AND tuik_model_adi = '5125 E' AND ham_tip = '5125'`) > 0);
+        assert.ok(await count(`SELECT COUNT(*) AS n FROM tuik_veri WHERE model_yili = 2018 AND model_yili_ham = '2018-'`) > 0);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM tuik_veri WHERE yakit_turu = 'BENZİNLİ'`), 0);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM admin_audit_log WHERE action = 'tuik.import'`), 1);
+        const st = await s.api('GET', '/api/admin/console/tuik/status', { token: superUser.token });
+        assert.equal(st.json.latest.label, 'Kasım 2021');
+        assert.equal(st.json.imports.length, 1);
+    });
+
+    it('6. aynı ayı yeniden yüklemek çift kayıt üretmez', async () => {
+        const sm = (await upload('preview', sample, superUser.token)).json.summary;
+        const r = await upload('commit', sample, superUser.token, commitQuery(sm, '&allow_unmatched=1'));
+        assert.equal(r.status, 200, r.text);
+        assert.equal(r.json.result.replacedUnits, 2051);
+        assert.equal(await count('SELECT SUM(satis_adet) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 11'), 2051);
+        assert.equal(await count(`SELECT SUM(quantity) AS n FROM sales_data WHERE year = 2021 AND month = 11 AND data_source = 'TUIK_Aylik'`), 2051);
+    });
+
+    it('7. hatalı dosya hiçbir şey yazmaz (satır hatası 422, geri alma)', async () => {
+        const buf = xlsxFile('Trafiğe kaydı yapılan traktörler, Aralık 2021', [row(), row({ 'İL KODU': 6, 'İL ADI': 'İSTANBUL' })]);
+        const p = await upload('preview', buf, superUser.token);
+        assert.equal(p.status, 200, p.text);
+        assert.equal(p.json.summary.errorCount, 1);
+        assert.equal(p.json.summary.errors[0].line, 5);
+        const sm = p.json.summary;
+        const c = await upload('commit', buf, superUser.token, commitQuery(sm, '&allow_unmatched=1'));
+        assert.equal(c.status, 422);
+        assert.equal(await count('SELECT COUNT(*) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 12'), 0);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM tuik_imports`), 2);
+        const junk = await upload('preview', Buffer.from('merhaba dünya'), superUser.token);
+        assert.equal(junk.status, 422);
+    });
+
+    it('8. sonraki ay (xlsx): kurallar otomatik uygulanır, yazılır; hariç tutulan marka listelenir', async () => {
+        await s.api('POST', '/api/admin/console/tuik/rules/brand', { token: superUser.token, body: { raw: 'KUBA', action: 'exclude' } });
+        const buf = xlsxFile('Trafiğe kaydı yapılan traktörler, Aralık 2021', [
+            row(), row({ MARKA: 'DEUTZ', 'TİP': '5125', SAYI: 2 }), row({ MARKA: 'KUBOTA', 'TİP': 'M7040', SAYI: 1 }), row({ MARKA: 'KUBA', 'TİP': 'X', SAYI: 5 })
+        ]);
+        const p = await upload('preview', buf, superUser.token);
+        assert.equal(p.status, 200, p.text);
+        const sm = p.json.summary;
+        assert.equal(sm.unmatchedCount, 0, JSON.stringify(sm.unmatchedModels));
+        assert.ok(sm.excluded.some(e => e.reason === 'marka_haric' && e.units === 5));
+        const c = await upload('commit', buf, superUser.token, commitQuery(sm));
+        assert.equal(c.status, 200, c.text);
+        assert.equal(await count('SELECT SUM(satis_adet) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 12'), 6);
+        // Yeni model teknik bilgisi satış tablosuna yansır (70 HP → 70-79, kabinli)
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM sales_data sd JOIN brands b ON b.id = sd.brand_id
+            WHERE sd.year = 2021 AND sd.month = 12 AND UPPER(b.name) = 'KUBOTA' AND sd.hp_range = '70-79' AND sd.cabin_type = 'kabinli' AND sd.quantity = 1`), 1);
+    });
+
+    it('9. kural silinir; paneldeki yeni model kaydı da kalkar; denetlenir', async () => {
+        const rules = (await s.api('GET', '/api/admin/console/tuik/rules', { token: superUser.token })).json;
+        const m = rules.modelRules.find(r => r.raw_name === 'M7040');
+        const d = await s.api('DELETE', `/api/admin/console/tuik/rules/model/${m.id}`, { token: superUser.token });
+        assert.equal(d.status, 200, d.text);
+        assert.equal(d.json.removedTeknik, 1);
+        assert.equal((await s.api('DELETE', `/api/admin/console/tuik/rules/model/${m.id}`, { token: superUser.token })).status, 404);
+        assert.equal((await s.api('DELETE', '/api/admin/console/tuik/rules/x/1', { token: superUser.token })).status, 400);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM admin_audit_log WHERE action = 'tuik.rule.model.delete'`), 1);
+    });
+
+    it('10. toplu içe aktarma (import-tuik.js) Excel’de olmayan aylık veriyi ve panel teknik kayıtlarını korur', async () => {
+        await s.pool.query(`INSERT INTO teknik_veri (marka, model, tuik_model_adi, motor_gucu_hp, kaynak) VALUES ('SOLIS', 'S75', 'SOLIS 75', 75, 'panel')`);
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tuik-full-'));
+        const file = path.join(dir, 'TuikRapor.xlsx');
+        const wb = xlsx.utils.book_new();
+        xlsx.utils.book_append_sheet(wb, xlsx.utils.json_to_sheet([
+            { Marka: 'BAŞAK', TuikModelAdi: '2075 BK (KABİNLİ, 4WD)', TescilYil: 2021, TescilAy: 10, SehirKodu: 1, SehirAdi: 'ADANA', ModelYili: 2021, MotorHacmiCC: '3142', Renk: 'KIRMIZI', SatisAdet: 50 }
+        ]), 'TuikVeri');
+        xlsx.utils.book_append_sheet(wb, xlsx.utils.json_to_sheet([
+            { Marka: 'BAŞAK', Model: '2075 BK', TuikModelAdi: '2075 BK (KABİNLİ, 4WD)', FiyatUSD: '', EmisyonSeviyesi: '', CekisTipi: '4wd', Koruma: 'Kabin', VitesSayisi: '16+8', Mensei: '', KullanimAlani: 'Tarla', MotorMarka: '', SilindirSayisi: '', MotorGucuHP: 72, MotorDevriRPM: '', MaksimumTork: '', DepoHacmiLT: '', HidrolikKaldirma: '', Agirlik: '', DingilMesafesi: '', Uzunluk: '', Yukseklik: '', Genislik: '', ModelYillari: '' }
+        ]), 'TeknikVeri');
+        xlsx.writeFile(wb, file);
+        const out = await new Promise((resolve, reject) => {
+            const c = spawn(process.execPath, ['-e', `require('./import-tuik.js').importExcel().then(r => console.log('RESULT ' + JSON.stringify(r)), e => { console.log('ERR ' + e.message); process.exit(1); })`], {
+                cwd: path.join(__dirname, '..'),
+                env: { ...process.env, DATABASE_URL: s.pool.options.connectionString, TUIK_EXCEL_PATH: file }
+            });
+            let buf = '';
+            c.stdout.on('data', d => { buf += d; }); c.stderr.on('data', d => { buf += d; });
+            c.on('exit', () => resolve(buf)); c.on('error', reject);
+            setTimeout(() => { c.kill(); reject(new Error('import zaman aşımı:\n' + buf)); }, 60000).unref();
+        });
+        fs.rmSync(dir, { recursive: true, force: true });
+        assert.match(out, /RESULT/, out.slice(-1500));
+        // Ekim 2021 Excel'den yeniden yazıldı; Kasım ve Aralık 2021 (aylık yükleme) korundu
+        assert.equal(await count('SELECT SUM(satis_adet) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 10'), 50);
+        assert.equal(await count('SELECT SUM(satis_adet) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 11'), 2051);
+        assert.equal(await count('SELECT SUM(satis_adet) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 12'), 6);
+        assert.equal(await count(`SELECT SUM(quantity) AS n FROM sales_data WHERE year = 2021 AND month = 11 AND data_source = 'TUIK_Aylik'`), 2051);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM teknik_veri WHERE kaynak = 'panel' AND tuik_model_adi = 'SOLIS 75'`), 1);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM teknik_veri WHERE tuik_model_adi = '5125 E'`), 0, 'Excel dışı (panel olmayan) teknik kayıt silinir');
+    });
+});
