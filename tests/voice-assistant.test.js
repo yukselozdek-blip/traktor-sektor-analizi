@@ -345,12 +345,14 @@ describe('sesli asistan uçları', { skip: SKIP_DB && SKIP_REASON }, () => {
         assert.equal(clear.json.settings.api_key_set, false);
         // MiniMax sesi: geçersiz değer 400; ayrı anahtar maskeli; ses denemesi yetki ister.
         assert.equal((await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { minimax_tts_model: 'speech-9' } })).status, 400);
-        const mm = await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { tts_mode: 'minimax', minimax_api_key: FAKE, minimax_voice_tr: 'Turkish_Trustworthyman' } });
+        const mm = await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { tts_mode: 'minimax', minimax_api_key: FAKE_KEY, minimax_voice_tr: 'Turkish_Trustworthyman' } });
         assert.equal(mm.status, 200, mm.text);
-        assert.ok(!mm.text.includes(FAKE));
+        assert.ok(!mm.text.includes(FAKE_KEY));
         assert.equal(mm.json.settings.minimax_api_key_masked, '••••9876');
         assert.equal(mm.json.settings.minimax_voice_tr, 'Turkish_Trustworthyman');
-        assert.ok(Array.isArray(mm.json.settings ? (await s.api('GET', '/api/admin/console/ai-settings', { token: admin.token })).json.catalog.minimax_tts_models : null));
+        const gm = await s.api('GET', '/api/admin/console/ai-settings', { token: admin.token });
+        assert.ok(Array.isArray(gm.json.catalog.minimax_tts_models));
+        assert.ok(!gm.text.includes(FAKE_KEY));
         assert.equal((await s.api('POST', '/api/admin/console/ai-settings/test-voice', { token: viewer.token, body: { lang: 'tr' } })).status, 403);
         const mmClear = await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { clear_minimax_api_key: true, tts_mode: 'browser' } });
         assert.equal(mmClear.json.settings.minimax_api_key_set, false);
