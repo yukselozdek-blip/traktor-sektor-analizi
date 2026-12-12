@@ -27,7 +27,9 @@ class ProviderError extends Error {
     }
 }
 
-async function postJson(url, headers, body, fetchImpl) {
+// secret verilirse sağlayıcının hata metninde geçen anahtar, kırpma ve gizlemeden önce silinir.
+const scrubKey = (detail, key) => (key ? String(detail == null ? '' : detail).split(key).join('***') : detail);
+async function postJson(url, headers, body, fetchImpl, secret) {
     let res;
     try {
         res = await fetchImpl(url, {
@@ -38,10 +40,10 @@ async function postJson(url, headers, body, fetchImpl) {
         });
     } catch (err) {
         if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw new ProviderError(504, 'zaman aşımı');
-        throw new ProviderError(502, err && err.message);
+        throw new ProviderError(502, scrubKey(err && err.message, secret));
     }
     const text = await res.text();
-    if (!res.ok) throw new ProviderError(res.status, text);
+    if (!res.ok) throw new ProviderError(res.status, scrubKey(text, secret));
     try { return JSON.parse(text); } catch (_) { throw new ProviderError(502, 'geçersiz JSON yanıtı'); }
 }
 
@@ -281,4 +283,30 @@ async function speak(voiceKey, text, voice, fetchImpl = fetch) {
     return Buffer.from(await res.arrayBuffer());
 }
 
-module.exports = { runChat, transcribe, speak, ProviderError, isNewClaude };
+// MiniMax seslendirme (T2A v2, eşzamanlı HTTP). Yanıttaki ses hex kodludur; mp3 Buffer olarak döner.
+// opts: { key, host, model, voiceId, lang }  host: https://api.minimax.io veya https://api.minimaxi.com (bölgeye göre)
+const MINIMAX_LANG_BOOST = { tr: 'Turkish', en: 'English', zh: 'Chinese' };
+const MINIMAX_ERR_STATUS = { 1002: 429, 1039: 429, 1004: 401, 2013: 400, 1042: 400, 1001: 504 };
+async function speakMinimax(opts, text, fetchImpl = fetch) {
+    const data = await postJson(`${opts.host}/v1/t2a_v2`, { Authorization: `Bearer ${opts.key}` }, {
+        model: opts.model,
+        text,
+        stream: false,
+        voice_setting: { voice_id: opts.voiceId, speed: 1, vol: 1, pitch: 0 },
+        audio_setting: { sample_rate: 32000, bitrate: 128000, format: 'mp3', channel: 1 },
+        language_boost: MINIMAX_LANG_BOOST[opts.lang] || 'auto',
+        output_format: 'hex'
+    }, fetchImpl, opts.key);
+    const base = data && data.base_resp;
+    if (base && Number(base.status_code) !== 0) {
+        throw new ProviderError(MINIMAX_ERR_STATUS[base.status_code] || 502, scrubKey(`MiniMax ${base.status_code}: ${base.status_msg || ''}`, opts.key));
+    }
+    const hex = data && data.data && data.data.audio;
+    if (typeof hex !== 'string' || !hex.length || hex.length % 2 || !/^[0-9a-fA-F]+$/.test(hex)) {
+        throw new ProviderError(502, 'MiniMax ses verisi gelmedi');
+    }
+    const chars = Number(data.extra_info && data.extra_info.usage_characters);
+    return { audio: Buffer.from(hex, 'hex'), characters: Number.isFinite(chars) ? chars : text.length };
+}
+
+module.exports = { runChat, transcribe, speak, speakMinimax, ProviderError, isNewClaude };

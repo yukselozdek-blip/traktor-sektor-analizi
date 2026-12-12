@@ -5,7 +5,8 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { startServer, SKIP_DB, SKIP_REASON } = require('./helpers');
-const { encrypt, decrypt, validateBaseUrl, redactSecrets, createAiSettingsStore } = require('../src/lib/ai-settings');
+const { encrypt, decrypt, validateBaseUrl, redactSecrets, createAiSettingsStore, minimaxOrigin } = require('../src/lib/ai-settings');
+const { speakMinimax, ProviderError } = require('../src/lib/ai-providers');
 const { toSpeechText, buildSystemPrompt } = require('../src/lib/voice-text');
 
 describe('ai-settings yardımcıları', () => {
@@ -63,6 +64,170 @@ describe('sesli asistan metin yardımcıları', () => {
         assert.match(buildSystemPrompt('en', null, ''), /English/);
         assert.match(buildSystemPrompt('zh', null, ''), /Chinese/);
         assert.match(buildSystemPrompt('tr', null, 'Fiyat tavsiyesi verme'), /Fiyat tavsiyesi verme/);
+    });
+});
+
+describe('MiniMax seslendirme ayarları', () => {
+    const FAKE = 'test-only-minimax-key-ABCD1234';
+    const OWN = 'test-only-minimax-own-EFGH5678';
+    const storeWith = row => createAiSettingsStore({ query: async () => ({ rows: [row] }) });
+    const base = { id: 1, enabled: true, model: 'MiniMax-M3.1-Flash', web_search: false, stt_mode: 'browser', tts_voice: 'alloy', daily_limit: 50, persona: '' };
+
+    it('yalnızca MiniMax alan adlarını MiniMax olarak tanır', () => {
+        assert.equal(minimaxOrigin('https://api.minimax.io/v1'), 'https://api.minimax.io');
+        assert.equal(minimaxOrigin('https://api-uw.minimax.io/v1'), 'https://api-uw.minimax.io');
+        assert.equal(minimaxOrigin('https://api.minimaxi.com/v1'), 'https://api.minimaxi.com');
+        for (const bad of ['https://api.minimax.io.evil.com/v1', 'https://evilminimax.io/v1', 'http://api.minimax.io/v1', 'https://api.groq.com/openai/v1', '', null]) {
+            assert.equal(minimaxOrigin(bad), null, String(bad));
+        }
+    });
+
+    it('ana sağlayıcı MiniMax ise ana anahtar ve kayıtlı adresin bölgesi kullanılır', async () => {
+        const cfg = await storeWith({ ...base, provider: 'openai_compatible', base_url: 'https://api.minimaxi.com/v1', api_key_enc: encrypt(FAKE), tts_mode: 'minimax', minimax_voice_en: 'English_Graceful_Lady' }).getRuntime();
+        assert.equal(cfg.configured, true);
+        assert.equal(cfg.ttsMode, 'minimax');
+        assert.equal(cfg.minimaxTts.key, FAKE);
+        assert.equal(cfg.minimaxTts.host, 'https://api.minimaxi.com');
+        assert.equal(cfg.minimaxTts.model, 'speech-2.8-turbo');
+        assert.deepEqual(cfg.minimaxTts.voices, { tr: 'Turkish_CalmWoman', en: 'English_Graceful_Lady', zh: 'Chinese (Mandarin)_Mature_Woman' });
+    });
+
+    it('ayrı anahtar varsa o ve seçilen bölge kullanılır; anahtar yoksa tarayıcı sesine düşer', async () => {
+        const own = await storeWith({ ...base, provider: 'openai', api_key_enc: encrypt(FAKE), tts_mode: 'minimax', minimax_api_key_enc: encrypt(OWN), minimax_region: 'china', minimax_tts_model: 'speech-2.8-hd' }).getRuntime();
+        assert.equal(own.ttsMode, 'minimax');
+        assert.equal(own.minimaxTts.key, OWN);
+        assert.equal(own.minimaxTts.host, 'https://api.minimaxi.com');
+        assert.equal(own.minimaxTts.model, 'speech-2.8-hd');
+        const none = await storeWith({ ...base, provider: 'openai_compatible', base_url: 'https://api.groq.com/openai/v1', api_key_enc: encrypt(FAKE), tts_mode: 'minimax' }).getRuntime();
+        assert.equal(none.ttsMode, 'browser');
+        assert.equal(none.minimaxTts.key, null);
+    });
+
+    it('yönetim görünümü MiniMax anahtarını yalnızca maskeli gösterir', async () => {
+        const view = await storeWith({ ...base, provider: 'openai_compatible', base_url: 'https://api.minimax.io/v1', api_key_enc: encrypt(FAKE), api_key_last4: '1234', tts_mode: 'minimax', minimax_api_key_enc: encrypt(OWN), minimax_api_key_last4: '5678' }).getAdminView();
+        assert.ok(!JSON.stringify(view).includes(OWN));
+        assert.equal(view.minimax_api_key_masked, '••••5678');
+        assert.equal(view.minimax_main_key_usable, true);
+    });
+
+    it('validatePatch MiniMax alanlarını doğrular', () => {
+        const store = createAiSettingsStore({ query: async () => ({ rows: [] }) });
+        assert.ok(store.validatePatch({ tts_mode: 'minimax' }).patch);
+        assert.ok(store.validatePatch({ minimax_tts_model: 'speech-9' }).error);
+        assert.ok(store.validatePatch({ minimax_region: 'mars' }).error);
+        assert.ok(store.validatePatch({ minimax_voice_tr: '<script>' }).error);
+        assert.ok(store.validatePatch({ minimax_api_key: 'kısa' }).error);
+        const ok = store.validatePatch({ minimax_voice_zh: 'Chinese (Mandarin)_Warm_Girl', minimax_voice_tr: '', minimax_api_key: OWN, minimax_region: 'global' });
+        assert.equal(ok.patch.minimax_voice_zh, 'Chinese (Mandarin)_Warm_Girl');
+        assert.equal(ok.patch.minimax_voice_tr, 'Turkish_CalmWoman');
+        assert.equal(ok.patch.minimax_api_key, OWN);
+        assert.equal(store.validatePatch({ clear_minimax_api_key: true }).patch.minimax_api_key, null);
+    });
+
+    it('speakMinimax isteği doğru kurar ve hex sesi çözer (sahte sağlayıcı)', async () => {
+        let call;
+        const fakeFetch = async (url, init) => {
+            call = { url, init, body: JSON.parse(init.body) };
+            return { ok: true, status: 200, text: async () => JSON.stringify({ data: { audio: Buffer.from('ID3-mp3').toString('hex'), status: 2 }, extra_info: { usage_characters: 9 }, base_resp: { status_code: 0, status_msg: 'success' } }) };
+        };
+        const r = await speakMinimax({ key: FAKE, host: 'https://api.minimax.io', model: 'speech-2.8-turbo', voiceId: 'Turkish_CalmWoman', lang: 'tr' }, 'Merhaba.', fakeFetch);
+        assert.equal(call.url, 'https://api.minimax.io/v1/t2a_v2');
+        assert.equal(call.init.headers.Authorization, 'Bearer ' + FAKE);
+        assert.equal(call.body.model, 'speech-2.8-turbo');
+        assert.equal(call.body.voice_setting.voice_id, 'Turkish_CalmWoman');
+        assert.equal(call.body.language_boost, 'Turkish');
+        assert.equal(call.body.audio_setting.format, 'mp3');
+        assert.equal(call.body.stream, false);
+        assert.equal(r.audio.toString(), 'ID3-mp3');
+        assert.equal(r.characters, 9);
+    });
+
+    it('speakMinimax sağlayıcı hatalarını anahtarı sızdırmadan bildirir', async () => {
+        const reply = obj => async () => ({ ok: true, status: 200, text: async () => JSON.stringify(obj) });
+        const opts = { key: FAKE, host: 'https://api.minimax.io', model: 'speech-2.8-turbo', voiceId: 'x', lang: 'en' };
+        await assert.rejects(speakMinimax(opts, 'hi', reply({ base_resp: { status_code: 1004, status_msg: 'invalid api key ' + FAKE } })),
+            err => err instanceof ProviderError && err.status === 401 && !String(err.detail).includes(FAKE));
+        await assert.rejects(speakMinimax(opts, 'hi', reply({ base_resp: { status_code: 1002, status_msg: 'rate limit' } })), err => err.status === 429);
+        await assert.rejects(speakMinimax(opts, 'hi', reply({ data: null, base_resp: { status_code: 0 } })), err => err.status === 502);
+        await assert.rejects(speakMinimax(opts, 'hi', reply({ data: { audio: 'zz-not-hex' }, base_resp: { status_code: 0 } })), err => err.status === 502);
+        await assert.rejects(speakMinimax(opts, 'hi', async () => ({ ok: false, status: 401, text: async () => 'unauthorized' })), err => err.status === 401);
+    });
+});
+
+describe('MiniMax seslendirme rotaları (sahte sağlayıcı, DB gerektirmez)', () => {
+    const FAKE = 'test-only-minimax-key-ABCD1234';
+    const registerVoiceAssistant = require('../src/routes/voice-assistant');
+    const routes = {};
+    const fakeApp = {};
+    for (const m of ['get', 'post', 'put', 'delete']) fakeApp[m] = (path, ...handlers) => { routes[`${m.toUpperCase()} ${path}`] = handlers[handlers.length - 1]; };
+    const noop = (req, res, next) => next();
+    let runtime;
+    const spoken = [];
+    let speakImpl = async (opts, text) => { spoken.push({ opts, text }); return { audio: Buffer.from('ID3-fake'), characters: text.length }; };
+    registerVoiceAssistant(fakeApp, {
+        pool: { query: async () => ({ rows: [] }) },
+        authMiddleware: noop, requireFeature: () => noop, requireAiQuota: () => noop,
+        recordAiUsage: async () => {}, resolveAssistantQuestion: async () => ({ ok: true, answer: 'veri' }),
+        getLatestSalesPeriod: async () => null, legacyEngineKeySet: false,
+        aiSettingsStore: { getRuntime: async () => runtime, getAdminView: async () => ({}), validatePatch: () => ({ patch: {} }), save: async () => [] },
+        runChat: async () => ({ text: 'Merhaba, size yardımcı olabilirim.', model: 'MiniMax-M3.1-Flash', usage: { input: 1, output: 1 }, toolsUsed: new Set(), refused: false }),
+        speakMinimax: (opts, text) => speakImpl(opts, text)
+    });
+    const call = async (key, req) => {
+        const res = { statusCode: 200, headers: {}, body: undefined,
+            status(c) { this.statusCode = c; return this; },
+            set(k, v) { this.headers[k.toLowerCase()] = v; return this; },
+            json(b) { this.body = b; return this; },
+            send(b) { this.body = b; return this; } };
+        await routes[key]({ ip: '127.0.0.1', body: {}, ...req }, res);
+        return res;
+    };
+    const mmRuntime = () => ({
+        configured: true, enabled: true, provider: 'openai_compatible', model: 'MiniMax-M3.1-Flash', baseUrl: 'https://api.minimax.io/v1',
+        apiKey: FAKE, webSearch: false, sttMode: 'browser', ttsMode: 'minimax', ttsVoice: 'alloy', dailyLimit: 0, persona: '',
+        minimaxTts: { key: FAKE, host: 'https://api.minimax.io', model: 'speech-2.8-turbo', voices: { tr: 'Turkish_CalmWoman', en: 'English_CalmWoman', zh: 'Chinese (Mandarin)_Mature_Woman' } }
+    });
+
+    it('MiniMax seçiliyken istemciye sunucu sesi bildirilir ve cevap cevabın dilindeki sesle okunur', async () => {
+        runtime = mmRuntime();
+        const cfg = await call('GET /api/voice/config', { user: { id: 7 } });
+        assert.equal(cfg.body.tts, 'server');
+        assert.ok(!JSON.stringify(cfg.body).includes(FAKE));
+        const ask = await call('POST /api/voice/ask', { user: { id: 7 }, voiceText: 'Hello', voiceLang: 'en' });
+        assert.equal(ask.statusCode, 200, JSON.stringify(ask.body));
+        const id = ask.body.answer_id;
+        const sp = await call('POST /api/voice/speak', { user: { id: 7 }, body: { answer_id: id } });
+        assert.equal(sp.statusCode, 200);
+        assert.equal(sp.headers['content-type'], 'audio/mpeg');
+        assert.equal(sp.body.toString(), 'ID3-fake');
+        const last = spoken[spoken.length - 1];
+        assert.equal(last.opts.voiceId, 'English_CalmWoman');
+        assert.equal(last.opts.lang, 'en');
+        assert.equal(last.opts.host, 'https://api.minimax.io');
+        assert.equal(last.text, 'Merhaba, size yardımcı olabilirim.');
+        // Başka kullanıcı bu cevabı seslendiremez.
+        assert.equal((await call('POST /api/voice/speak', { user: { id: 8 }, body: { answer_id: id } })).statusCode, 404);
+    });
+
+    it('MiniMax hata verirse 502 döner (istemci tarayıcı sesine geçer) ve anahtar yanıtta yer almaz', async () => {
+        runtime = mmRuntime();
+        const ask = await call('POST /api/voice/ask', { user: { id: 9 }, voiceText: 'Selam', voiceLang: 'tr' });
+        speakImpl = async () => { throw new ProviderError(401, 'invalid key ' + FAKE); };
+        const sp = await call('POST /api/voice/speak', { user: { id: 9 }, body: { answer_id: ask.body.answer_id } });
+        assert.equal(sp.statusCode, 502);
+        assert.ok(!JSON.stringify(sp.body).includes(FAKE));
+        speakImpl = async (opts, text) => { spoken.push({ opts, text }); return { audio: Buffer.from('ID3-fake'), characters: text.length }; };
+    });
+
+    it('yönetim ses denemesi: anahtar yoksa 400, varsa seçilen dilde örnek cümle seslendirilir', async () => {
+        runtime = { ...mmRuntime(), minimaxTts: { key: null, host: null, model: 'speech-2.8-turbo', voices: {} } };
+        assert.equal((await call('POST /api/admin/console/ai-settings/test-voice', { user: { id: 1 }, body: { lang: 'tr' } })).statusCode, 400);
+        runtime = mmRuntime();
+        const r = await call('POST /api/admin/console/ai-settings/test-voice', { user: { id: 1 }, body: { lang: 'zh' } });
+        assert.equal(r.statusCode, 200);
+        assert.equal(r.headers['content-type'], 'audio/mpeg');
+        assert.equal(spoken[spoken.length - 1].opts.voiceId, 'Chinese (Mandarin)_Mature_Woman');
+        assert.equal(spoken[spoken.length - 1].opts.lang, 'zh');
     });
 });
 
@@ -178,5 +343,16 @@ describe('sesli asistan uçları', { skip: SKIP_DB && SKIP_REASON }, () => {
         assert.equal(keep.json.settings.api_key_set, true);
         const clear = await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { clear_api_key: true } });
         assert.equal(clear.json.settings.api_key_set, false);
+        // MiniMax sesi: geçersiz değer 400; ayrı anahtar maskeli; ses denemesi yetki ister.
+        assert.equal((await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { minimax_tts_model: 'speech-9' } })).status, 400);
+        const mm = await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { tts_mode: 'minimax', minimax_api_key: FAKE, minimax_voice_tr: 'Turkish_Trustworthyman' } });
+        assert.equal(mm.status, 200, mm.text);
+        assert.ok(!mm.text.includes(FAKE));
+        assert.equal(mm.json.settings.minimax_api_key_masked, '••••9876');
+        assert.equal(mm.json.settings.minimax_voice_tr, 'Turkish_Trustworthyman');
+        assert.ok(Array.isArray(mm.json.settings ? (await s.api('GET', '/api/admin/console/ai-settings', { token: admin.token })).json.catalog.minimax_tts_models : null));
+        assert.equal((await s.api('POST', '/api/admin/console/ai-settings/test-voice', { token: viewer.token, body: { lang: 'tr' } })).status, 403);
+        const mmClear = await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { clear_minimax_api_key: true, tts_mode: 'browser' } });
+        assert.equal(mmClear.json.settings.minimax_api_key_set, false);
     });
 });

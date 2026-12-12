@@ -1690,7 +1690,46 @@
     /* ---------- Yapay Zekâ Araçları ---------- */
 
     var AI_STT_OPTIONS = [['browser', 'Tarayıcı (ücretsiz, Chrome/Edge/Safari)'], ['openai', 'OpenAI ses tanıma (tüm tarayıcılar, ücretli)']];
-    var AI_TTS_OPTIONS = [['browser', 'Tarayıcı sesi (ücretsiz)'], ['openai', 'OpenAI doğal ses (ücretli)']];
+    var AI_TTS_OPTIONS = [['browser', 'Tarayıcı sesi (ücretsiz)'], ['openai', 'OpenAI doğal ses (ücretli)'], ['minimax', 'MiniMax doğal ses (ücretli)']];
+    var AI_MM_MODEL_LABELS = {
+        'speech-2.8-turbo': 'speech-2.8-turbo (hızlı, daha ucuz)',
+        'speech-2.8-hd': 'speech-2.8-hd (en yüksek kalite)',
+        'speech-2.6-turbo': 'speech-2.6-turbo (önceki sürüm)',
+        'speech-2.6-hd': 'speech-2.6-hd (önceki sürüm)'
+    };
+    var AI_MM_LANGS = [['tr', 'Türkçe'], ['en', 'İngilizce'], ['zh', 'Çince']];
+    var AI_MM_REGIONS = [['global', 'Uluslararası (api.minimax.io)'], ['china', 'Çin (api.minimaxi.com)']];
+
+    function aiMinimaxHtml(s, cat) {
+        var models = arr(cat.minimax_tts_models).map(function (m) { return [m, AI_MM_MODEL_LABELS[m] || m]; });
+        var voices = cat.minimax_voices || {};
+        var keyNote = s.minimax_main_key_usable
+            ? 'Ana sağlayıcınız MiniMax olduğu için kayıtlı ana anahtar kullanılır; ayrı anahtar gerekmez.'
+            : 'Ana sağlayıcınız MiniMax değil. MiniMax sesi için buraya bir MiniMax anahtarı girin.';
+        var voiceFields = AI_MM_LANGS.map(function (l) {
+            var opts = arr(voices[l[0]]).map(function (v) { return '<option value="' + escapeHtml(v) + '"></option>'; }).join('');
+            return '<div class="field"><label for="ai_mm_voice_' + l[0] + '">' + l[1] + ' ses</label>' +
+                '<input id="ai_mm_voice_' + l[0] + '" name="minimax_voice_' + l[0] + '" type="text" list="ai_mm_voices_' + l[0] + '" maxlength="100" value="' + escapeHtml(s['minimax_voice_' + l[0]] || '') + '" autocomplete="off" spellcheck="false">' +
+                '<datalist id="ai_mm_voices_' + l[0] + '">' + opts + '</datalist></div>';
+        }).join('');
+        return '<div class="wide form-grid" id="ai_mm_wrap"' + (s.tts_mode === 'minimax' ? '' : ' hidden') + '>' +
+            '<h3 class="wide">MiniMax sesi</h3>' +
+            '<div class="field"><label for="ai_mm_model">Ses modeli</label><select id="ai_mm_model" name="minimax_tts_model" aria-describedby="ai_mm_model_h">' + selectOptions(models, s.minimax_tts_model) + '</select>' +
+            '<p class="field-help" id="ai_mm_model_h">Ücret okunan karakter sayısına göredir; HD modeli turbo modelinden pahalıdır.</p></div>' +
+            voiceFields +
+            '<p class="field-help wide">Listeden seçin veya MiniMax panelindeki ses kimliğini (klonlanmış sesler dahil) aynen yazın. Cevap hangi dildeyse o dilin sesi kullanılır.</p>' +
+            '<div class="field wide"><label for="ai_mm_key">Ayrı MiniMax anahtarı (isteğe bağlı)</label><p>' + aiKeyStatus(s.minimax_api_key_set, s.minimax_api_key_masked, s.minimax_api_key_unreadable) + '</p>' +
+            '<input id="ai_mm_key" name="minimax_api_key" type="password" maxlength="400" value="" placeholder="Boş bırakılabilir" autocomplete="new-password" spellcheck="false" aria-describedby="ai_mm_key_h">' +
+            '<p class="field-help" id="ai_mm_key_h">' + escapeHtml(keyNote) + '</p>' +
+            (s.minimax_api_key_set ? '<label class="check-label" for="ai_mm_key_clear"><input type="checkbox" id="ai_mm_key_clear" name="clear_minimax_api_key"> <span>Kayıtlı MiniMax anahtarını sil</span></label>' : '') + '</div>' +
+            '<div class="field"><label for="ai_mm_region">Ayrı anahtarın bölgesi</label><select id="ai_mm_region" name="minimax_region" aria-describedby="ai_mm_region_h">' + selectOptions(AI_MM_REGIONS, s.minimax_region) + '</select>' +
+            '<p class="field-help" id="ai_mm_region_h">Yalnızca ayrı anahtar için geçerlidir. Ana anahtar kullanılırken kayıtlı uç nokta adresinin bölgesi kullanılır.</p></div>' +
+            '<div class="field"><label for="ai_mm_test_lang">Sesi dene</label><select id="ai_mm_test_lang">' + selectOptions(AI_MM_LANGS, 'tr') + '</select>' +
+            '<button type="button" class="btn btn-secondary" data-act="ai-voice-test"><i class="fas fa-volume-high" aria-hidden="true"></i> Örnek cümleyi dinle</button>' +
+            '<p class="field-help">Önce Kaydet\'e basın; deneme kayıtlı ayarlarla kısa bir cümle seslendirir ve çok küçük bir ücret doğurur.</p>' +
+            '<p id="ai_mm_test_result" role="status"></p></div>' +
+            '</div>';
+    }
 
     function aiProvider(key) {
         var list = arr(state.ai && state.ai.catalog && state.ai.catalog.providers);
@@ -1748,12 +1787,13 @@
             '<p class="field-help">OpenAI, Claude ve Gemini destekler. Sağlayıcı arama başına ayrıca ücret alabilir.</p></div>' +
             '<h3 class="wide">Ses</h3>' +
             '<div class="field"><label for="ai_stt">Konuşmayı yazıya çevirme</label><select id="ai_stt" name="stt_mode">' + selectOptions(AI_STT_OPTIONS, s.stt_mode) + '</select></div>' +
-            '<div class="field"><label for="ai_tts">Cevabı sesli okuma</label><select id="ai_tts" name="tts_mode">' + selectOptions(AI_TTS_OPTIONS, s.tts_mode) + '</select></div>' +
+            '<div class="field"><label for="ai_tts">Cevabı sesli okuma</label><select id="ai_tts" name="tts_mode" data-change="ai-tts">' + selectOptions(AI_TTS_OPTIONS, s.tts_mode) + '</select></div>' +
             '<div class="field"><label for="ai_voice">OpenAI ses tonu</label><select id="ai_voice" name="tts_voice">' + selectOptions(voiceOpts, s.tts_voice) + '</select></div>' +
             '<div class="field"><label for="ai_vkey">OpenAI ses anahtarı (isteğe bağlı)</label><p>' + aiKeyStatus(s.voice_api_key_set, s.voice_api_key_masked, s.voice_api_key_unreadable) + '</p>' +
             '<input id="ai_vkey" name="voice_api_key" type="password" maxlength="400" value="" placeholder="sk-..." autocomplete="new-password" spellcheck="false" aria-describedby="ai_vkey_h">' +
             '<p class="field-help" id="ai_vkey_h">OpenAI ses seçenekleri için gerekir. Sağlayıcı OpenAI ise ana anahtar kullanılır.</p>' +
             (s.voice_api_key_set ? '<label class="check-label" for="ai_vkey_clear"><input type="checkbox" id="ai_vkey_clear" name="clear_voice_api_key"> <span>Kayıtlı ses anahtarını sil</span></label>' : '') + '</div>' +
+            aiMinimaxHtml(s, cat) +
             '<h3 class="wide">Kullanım ve üslup</h3>' +
             '<div class="field"><label for="ai_limit">Kullanıcı başına günlük soru sınırı</label><input id="ai_limit" name="daily_limit" type="number" min="0" max="10000" step="1" inputmode="numeric" value="' + escapeHtml(s.daily_limit) + '" aria-describedby="ai_limit_h">' +
             '<p class="field-help" id="ai_limit_h">0 sınırsız demektir. Planın aylık AI sorgu kotası ayrıca geçerlidir; yöneticiler bu sınırdan muaftır.</p></div>' +
@@ -1778,6 +1818,11 @@
         if (model && arr(prov.models).length && arr(prov.models).indexOf(model.value) === -1) model.value = prov.models[0];
     };
 
+    CHANGES['ai-tts'] = function (sel) {
+        var wrap = document.getElementById('ai_mm_wrap');
+        if (wrap) wrap.hidden = sel.value !== 'minimax';
+    };
+
     FORMS.aiSettings = async function (form) {
         var val = function (n) { var el = form.querySelector('[name="' + n + '"]'); return el ? String(el.value).trim() : ''; };
         var checked = function (n) { var el = form.querySelector('[name="' + n + '"]'); return !!(el && el.checked); };
@@ -1792,6 +1837,11 @@
             stt_mode: val('stt_mode'),
             tts_mode: val('tts_mode'),
             tts_voice: val('tts_voice'),
+            minimax_tts_model: val('minimax_tts_model'),
+            minimax_region: val('minimax_region'),
+            minimax_voice_tr: val('minimax_voice_tr'),
+            minimax_voice_en: val('minimax_voice_en'),
+            minimax_voice_zh: val('minimax_voice_zh'),
             daily_limit: limit,
             persona: val('persona')
         };
@@ -1802,6 +1852,15 @@
         else if (key) body.api_key = key;
         if (checked('clear_voice_api_key')) body.clear_voice_api_key = true;
         else if (vkey) body.voice_api_key = vkey;
+        var mmkey = val('minimax_api_key');
+        if (checked('clear_minimax_api_key')) body.clear_minimax_api_key = true;
+        else if (mmkey) body.minimax_api_key = mmkey;
+        var saved = (state.ai && state.ai.settings) || {};
+        var mainIsMinimax = body.provider === 'openai_compatible' && /^https:\/\/([a-z0-9-]+\.)*minimaxi?\.(io|com)(\/|$)/i.test(body.base_url);
+        var ownMmKey = !!mmkey || (saved.minimax_api_key_set && !body.clear_minimax_api_key);
+        if (body.tts_mode === 'minimax' && !ownMmKey && !mainIsMinimax) {
+            return toast('err', 'MiniMax sesi için ana sağlayıcı MiniMax olmalı veya ayrı bir MiniMax anahtarı girilmeli.');
+        }
         var out = null;
         if (await action(async function () { out = await api('PUT', API + '/ai-settings', body); }, 'Yapay zekâ ayarları kaydedildi.')) {
             if (out && out.settings && state.ai) state.ai.settings = out.settings;
@@ -1823,6 +1882,43 @@
         } catch (e) {
             if (out && e && e.status !== 401) out.innerHTML = badge('danger', 'Bağlanamadı') + ' ' + escapeHtml(e.message || '');
         } finally {
+            btn.disabled = false;
+        }
+    };
+
+    var aiVoiceAudio = null;
+    ACTIONS['ai-voice-test'] = async function (btn) {
+        var out = document.getElementById('ai_mm_test_result');
+        var langSel = document.getElementById('ai_mm_test_lang');
+        btn.disabled = true;
+        if (out) out.textContent = 'Ses hazırlanıyor…';
+        var ctrl = new AbortController();
+        var timer = setTimeout(function () { ctrl.abort(); }, 40000);
+        try {
+            var res = await fetch(API + '/ai-settings/test-voice', {
+                method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal,
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Web-Session': '1', 'Content-Type': 'application/json' },
+                body: JSON.stringify({ lang: langSel ? langSel.value : 'tr' })
+            });
+            if (res.status === 401) return redirectToLogin();
+            var type = res.headers.get('Content-Type') || '';
+            if (!res.ok || type.indexOf('audio/') !== 0) {
+                var data = null;
+                try { data = await res.json(); } catch (e) { data = null; }
+                if (out) out.innerHTML = badge('danger', 'Seslendirilemedi') + ' ' + escapeHtml((data && data.error) || ('HTTP ' + res.status));
+                return;
+            }
+            var blob = await res.blob();
+            if (aiVoiceAudio) { aiVoiceAudio.pause(); URL.revokeObjectURL(aiVoiceAudio.src); }
+            aiVoiceAudio = new Audio(URL.createObjectURL(blob));
+            if (out) out.innerHTML = badge('ok', 'Ses geldi') + ' Çalınıyor…';
+            await aiVoiceAudio.play().catch(function () {
+                if (out) out.innerHTML = badge('ok', 'Ses geldi') + ' Tarayıcı otomatik çalmayı engelledi, tekrar deneyin.';
+            });
+        } catch (e) {
+            if (out) out.innerHTML = badge('danger', 'Seslendirilemedi') + ' ' + escapeHtml(e && e.name === 'AbortError' ? 'İstek zaman aşımına uğradı.' : 'Bağlantı hatası.');
+        } finally {
+            clearTimeout(timer);
             btn.disabled = false;
         }
     };

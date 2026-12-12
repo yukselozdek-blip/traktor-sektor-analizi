@@ -2,6 +2,12 @@
 
 ## Aralık 2026 — sesli yapay zekâ asistanı
 
+### 12 Aralık 2026 — MiniMax doğal sesi
+- "Cevabı sesli okuma" için yeni seçenek: MiniMax doğal ses (T2A v2, `POST /v1/t2a_v2`, mp3). Ses modeli (`speech-2.8-turbo` varsayılan, `speech-2.8-hd`, önceki `speech-2.6-*`) ve her dil için ayrı ses (Türkçe `Turkish_CalmWoman` / `Turkish_Trustworthyman`, İngilizce ve Çince sistem sesleri; klonlanmış ses kimliği de yazılabilir) panelden seçilir. Cevap hangi dildeyse o dilin sesi ve `language_boost` kullanılır.
+- Anahtar: ana sağlayıcı MiniMax ise (OpenAI uyumlu, uç nokta `*.minimax.io` / `*.minimaxi.com`) kayıtlı ana anahtar ve o adresin bölgesi kullanılır; değilse isteğe bağlı ayrı MiniMax anahtarı (şifreli, maskeli) ve bölge (uluslararası / Çin) girilir.
+- Yönetim panelinde "Örnek cümleyi dinle" (`POST /api/admin/console/ai-settings/test-voice`, izin `ai.manage`, dakikada 10 istek) kayıtlı ayarlarla kısa bir cümle seslendirir. Sağlayıcı hatasında istemci tarayıcı sesine geçer; hata metinlerinde anahtar gizlenir.
+- Migration `014_ai_minimax_tts.sql`. Testler `tests/voice-assistant.test.js` (sahte sağlayıcıyla; gerçek MiniMax çağrısı yapılmadı).
+
 ### 12 Aralık 2026 — Sesli Asistan ve Yapay Zekâ Araçları paneli
 - Müşteri tarafı: yeni "Sesli Asistan" sayfası (menüde AI Asistan'ın altında). Müşteri mikrofona dokunup konuşur ya da yazar; cevap ekranda görünür ve sesli okunur. "Cevaptan sonra beni yine dinle" ile eller serbest sohbet. Cevaplar seçili dilde (Türkçe / English / 中文) üretilir ve okunur. Paket kapısı AI Asistan ile aynı (`ai_insights`, `ai_insights_limited`); aylık AI kotası geçerli.
 - Konuşma tanıma varsayılanı tarayıcının Web Speech API'si (Chrome, Edge, Safari). Yönetici açarsa OpenAI ses tanıma (`gpt-4o-mini-transcribe`) ile tüm tarayıcılarda kayıt gönderilir. Seslendirme: tarayıcı sesi ya da OpenAI doğal ses (`gpt-4o-mini-tts`). Sunucu seslendirmesi yalnızca sunucunun o kullanıcıya ürettiği cevaplar için çalışır.

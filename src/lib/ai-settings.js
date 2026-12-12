@@ -35,8 +35,31 @@ const PROVIDERS = {
 };
 const PROVIDER_KEYS = Object.keys(PROVIDERS);
 const STT_MODES = ['browser', 'openai'];
-const TTS_MODES = ['browser', 'openai'];
+const TTS_MODES = ['browser', 'openai', 'minimax'];
 const TTS_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'];
+// MiniMax seslendirme (T2A v2). Ses kimlikleri MiniMax'in sistem ses listesinden; klonlanmış/özel sesler de yazılabilir.
+const MINIMAX_TTS_MODELS = ['speech-2.8-turbo', 'speech-2.8-hd', 'speech-2.6-turbo', 'speech-2.6-hd'];
+const MINIMAX_VOICES = {
+    tr: ['Turkish_CalmWoman', 'Turkish_Trustworthyman'],
+    en: ['English_CalmWoman', 'English_Graceful_Lady', 'English_radiant_girl', 'English_Gentle-voiced_man', 'English_magnetic_voiced_man', 'English_Diligent_Man'],
+    zh: ['Chinese (Mandarin)_Mature_Woman', 'Chinese (Mandarin)_Sweet_Lady', 'Chinese (Mandarin)_Warm_Girl', 'Chinese (Mandarin)_Gentleman', 'Chinese (Mandarin)_Male_Announcer', 'Chinese (Mandarin)_Gentle_Youth']
+};
+const MINIMAX_DEFAULT_VOICES = { tr: 'Turkish_CalmWoman', en: 'English_CalmWoman', zh: 'Chinese (Mandarin)_Mature_Woman' };
+const MINIMAX_REGIONS = { global: 'https://api.minimax.io', china: 'https://api.minimaxi.com' };
+const VOICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9 ()_.\-]{0,99}$/;
+const KEY_FIELDS = [['api_key', 'clear_api_key'], ['voice_api_key', 'clear_voice_api_key'], ['minimax_api_key', 'clear_minimax_api_key']];
+
+// Kayıtlı uç nokta adresi MiniMax'e mi ait? (api.minimax.io, api-uw.minimax.io, api.minimaxi.com ...)
+function minimaxOrigin(baseUrl) {
+    try {
+        const u = new URL(String(baseUrl || ''));
+        if (u.protocol !== 'https:') return null;
+        const h = u.hostname.toLowerCase();
+        if (h === 'minimax.io' || h.endsWith('.minimax.io') || h === 'minimaxi.com' || h.endsWith('.minimaxi.com')) return u.origin;
+    } catch (_) { /* geçersiz adres */ }
+    return null;
+}
+
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,119}$/;
 const MAX_KEY_LEN = 400;
 const MAX_PERSONA = 2000;
@@ -117,6 +140,11 @@ function createAiSettingsStore(pool) {
         const apiKey = decrypt(row.api_key_enc);
         const voiceKeyOwn = decrypt(row.voice_api_key_enc);
         const voiceKey = voiceKeyOwn || (row.provider === 'openai' ? apiKey : null);
+        // MiniMax sesi: ayrı anahtar varsa o (seçilen bölgenin adresiyle); yoksa ana sağlayıcı MiniMax ise onun anahtarı ve adresi.
+        const mainMinimax = row.provider === 'openai_compatible' ? minimaxOrigin(row.base_url) : null;
+        const minimaxOwn = decrypt(row.minimax_api_key_enc);
+        const minimaxKey = minimaxOwn || (mainMinimax ? apiKey : null);
+        const minimaxHost = minimaxOwn ? (MINIMAX_REGIONS[row.minimax_region] || MINIMAX_REGIONS.global) : mainMinimax;
         const configured = !!(row.enabled && apiKey && row.model && PROVIDERS[row.provider]
             && (!PROVIDERS[row.provider].needs_base_url || row.base_url));
         return {
@@ -129,7 +157,18 @@ function createAiSettingsStore(pool) {
             voiceKey,
             webSearch: !!row.web_search && !!(PROVIDERS[row.provider] && PROVIDERS[row.provider].web_search),
             sttMode: row.stt_mode === 'openai' && voiceKey ? 'openai' : 'browser',
-            ttsMode: row.tts_mode === 'openai' && voiceKey ? 'openai' : 'browser',
+            ttsMode: row.tts_mode === 'openai' && voiceKey ? 'openai'
+                : (row.tts_mode === 'minimax' && minimaxKey && minimaxHost ? 'minimax' : 'browser'),
+            minimaxTts: {
+                key: minimaxKey,
+                host: minimaxHost,
+                model: MINIMAX_TTS_MODELS.includes(row.minimax_tts_model) ? row.minimax_tts_model : MINIMAX_TTS_MODELS[0],
+                voices: {
+                    tr: row.minimax_voice_tr || MINIMAX_DEFAULT_VOICES.tr,
+                    en: row.minimax_voice_en || MINIMAX_DEFAULT_VOICES.en,
+                    zh: row.minimax_voice_zh || MINIMAX_DEFAULT_VOICES.zh
+                }
+            },
             ttsVoice: TTS_VOICES.includes(row.tts_voice) ? row.tts_voice : 'alloy',
             dailyLimit: Number.isFinite(Number(row.daily_limit)) ? Number(row.daily_limit) : 50,
             persona: row.persona || ''
@@ -141,6 +180,7 @@ function createAiSettingsStore(pool) {
         const row = (await loadRow()) || {};
         const keyBroken = !!(row.api_key_enc && !decrypt(row.api_key_enc));
         const voiceBroken = !!(row.voice_api_key_enc && !decrypt(row.voice_api_key_enc));
+        const mmBroken = !!(row.minimax_api_key_enc && !decrypt(row.minimax_api_key_enc));
         return {
             enabled: !!row.enabled,
             provider: row.provider || 'openai',
@@ -156,6 +196,15 @@ function createAiSettingsStore(pool) {
             stt_mode: row.stt_mode || 'browser',
             tts_mode: row.tts_mode || 'browser',
             tts_voice: row.tts_voice || 'alloy',
+            minimax_api_key_set: !!row.minimax_api_key_enc && !mmBroken,
+            minimax_api_key_masked: row.minimax_api_key_enc && !mmBroken ? '••••' + (row.minimax_api_key_last4 || '') : '',
+            minimax_api_key_unreadable: mmBroken,
+            minimax_main_key_usable: !!(row.provider === 'openai_compatible' && minimaxOrigin(row.base_url) && row.api_key_enc && !keyBroken),
+            minimax_region: MINIMAX_REGIONS[row.minimax_region] ? row.minimax_region : 'global',
+            minimax_tts_model: row.minimax_tts_model || MINIMAX_TTS_MODELS[0],
+            minimax_voice_tr: row.minimax_voice_tr || MINIMAX_DEFAULT_VOICES.tr,
+            minimax_voice_en: row.minimax_voice_en || MINIMAX_DEFAULT_VOICES.en,
+            minimax_voice_zh: row.minimax_voice_zh || MINIMAX_DEFAULT_VOICES.zh,
             daily_limit: row.daily_limit == null ? 50 : Number(row.daily_limit),
             persona: row.persona || '',
             updated_at: row.updated_at || null
@@ -187,7 +236,7 @@ function createAiSettingsStore(pool) {
                 out.base_url = v;
             } else out.base_url = null;
         }
-        for (const [field, clearField] of [['api_key', 'clear_api_key'], ['voice_api_key', 'clear_voice_api_key']]) {
+        for (const [field, clearField] of KEY_FIELDS) {
             if (b[clearField] === true) { out[field] = null; continue; }
             if (b[field] !== undefined && b[field] !== null && b[field] !== '') {
                 if (typeof b[field] !== 'string') return { error: 'API anahtarı metin olmalı' };
@@ -212,6 +261,22 @@ function createAiSettingsStore(pool) {
             if (!TTS_VOICES.includes(b.tts_voice)) return { error: 'Geçersiz ses' };
             out.tts_voice = b.tts_voice;
         }
+        if (b.minimax_tts_model !== undefined) {
+            if (!MINIMAX_TTS_MODELS.includes(b.minimax_tts_model)) return { error: 'Geçersiz MiniMax ses modeli' };
+            out.minimax_tts_model = b.minimax_tts_model;
+        }
+        if (b.minimax_region !== undefined) {
+            if (!MINIMAX_REGIONS[b.minimax_region]) return { error: 'Geçersiz MiniMax bölgesi' };
+            out.minimax_region = b.minimax_region;
+        }
+        for (const lang of ['tr', 'en', 'zh']) {
+            const f = 'minimax_voice_' + lang;
+            if (b[f] === undefined) continue;
+            const v = String(b[f] || '').trim();
+            if (!v) { out[f] = MINIMAX_DEFAULT_VOICES[lang]; continue; }
+            if (!VOICE_ID_RE.test(v)) return { error: 'Ses kimliği yalnızca harf, rakam, boşluk ve ( ) _ . - içerebilir' };
+            out[f] = v;
+        }
         if (b.daily_limit !== undefined) {
             const n = Number(b.daily_limit);
             if (!Number.isInteger(n) || n < 0 || n > 10000) return { error: 'Günlük limit 0 ile 10000 arasında tam sayı olmalı' };
@@ -232,7 +297,7 @@ function createAiSettingsStore(pool) {
         const changed = [];
         const add = (col, val) => { vals.push(val); sets.push(`${col} = $${vals.length}`); };
         for (const [k, v] of Object.entries(patch)) {
-            if (k === 'api_key' || k === 'voice_api_key') {
+            if (KEY_FIELDS.some(([f]) => f === k)) {
                 add(`${k}_enc`, v == null ? null : encrypt(v));
                 add(`${k}_last4`, v == null ? null : last4(v));
                 changed.push(v == null ? `${k}_cleared` : `${k}_changed`);
@@ -253,5 +318,6 @@ function createAiSettingsStore(pool) {
 
 module.exports = {
     createAiSettingsStore, PROVIDERS, PROVIDER_KEYS, TTS_VOICES, STT_MODES, TTS_MODES,
+    MINIMAX_TTS_MODELS, MINIMAX_VOICES, MINIMAX_DEFAULT_VOICES, MINIMAX_REGIONS, minimaxOrigin,
     encrypt, decrypt, validateBaseUrl, redactSecrets
 };
