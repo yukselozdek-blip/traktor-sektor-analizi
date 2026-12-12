@@ -43,6 +43,7 @@
             case 'offline': return 'İnternet bağlantısı yok. Bağlantı gelince tekrar deneyin.';
             case 'timeout': return 'Cevap çok gecikti. Bağlantınızı kontrol edip tekrar sorun.';
             case 'fetch': return 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.';
+            case 'autoplay-call': return 'Telefonunuz sesi kendiliğinden çalmadı. Cevabı dinlemek için ortadaki düğmeye dokunun.';
             case 'autoplay': return 'Telefonunuz sesi kendiliğinden çalmadı. Dinlemek için cevabın altındaki hoparlöre dokunun.';
             case 'unsupported': return 'Bu tarayıcı konuşmayı tanımıyor. Sorunuzu aşağıya yazabilirsiniz.';
             case 'too-long': return 'Kayıt çok uzun oldu. Daha kısa sorun.';
