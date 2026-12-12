@@ -30,6 +30,17 @@
             year_filter: false,
             model_year_note: false
         },
+        mobile: {
+            title: 'Özet',
+            subtitle: 'En önemli rakamlar tek bakışta',
+            group: 'Kurumsal',
+            purpose: 'Telefonda açılış ekranı: son ayın pazar toplamı, değişimler, lider markalar ve sesli soru.',
+            decision_job: 'Telefondan hızlıca pazarın ve markanın son durumunu görmek, gerisini konuşarak sormak.',
+            owner: 'Platform özeti',
+            status: 'keep',
+            year_filter: false,
+            model_year_note: false
+        },
         dashboard: {
             title: 'Dashboard',
             subtitle: 'Genel bakış',

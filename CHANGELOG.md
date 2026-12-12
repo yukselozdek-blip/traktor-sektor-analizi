@@ -1,5 +1,17 @@
 # Değişiklik Günlüğü
 
+## Aralık 2026 — telefondan kullanım
+
+### 12 Aralık 2026 — Telefonda sesli sohbet, özet ekranı ve ana ekrana ekleme
+- Telefon genişliğinde (767px ve altı) alttaki sekme çubuğu: Özet, Konuş (tek dokunuşta dinlemeye başlar), Menü (kenar çubuğunu açar). Üst çubuk her sayfada gizli olduğu için telefonda menüye ve mikrofona ulaşılamıyordu.
+- Sesli sohbet telefonda tam ekran açılır: büyük mikrofon, sohbet geçmişi, "Okumayı durdur" düğmesi, yazarak sorma alanı. Geçmiş sekme kapanana kadar `sessionStorage`da kalır, çıkışta silinir.
+- iPhone Safari ve Android Chrome: ses ve mikrofon dokunuş anında başlatılır (sessiz WAV ve boş cümleyle ses kilidi açılır, tek ses öğesi yeniden kullanılır). Ses çalınamazsa "hoparlöre dokunun" uyarısı. Mikrofon izni (iPhone ve Android için ayrı yol), https, internet yok, zaman aşımı ve sunucuya ulaşılamama için sade Türkçe uyarılar (`public/mobile.js`).
+- Sesli soru isteği 15 sn yerine 75 sn, ses yazıya çevirme 45 sn bekler (`API.request` için `timeoutMs` seçeneği); yapay zekâ cevabı uzun sürünce boşuna "zaman aşımı" görülmüyordu.
+- Yeni "Özet" sayfası (`#/mobile`, telefonda açılış sayfası) ve `GET /api/dashboard/mobile-summary`: son veri ayının toplam pazarı, önceki ay ve geçen yılın aynı ayına göre değişim, yılbaşından bugüne, ilk 5 marka (pay ve değişim), kullanıcının markası (sıra, pay, yılbaşından bugüne) ve 12 aylık eğilim. Kaynak `sales_view` (Toplam Pazar ile aynı model yılı kuralı).
+- Masaüstünde banner'a mikrofon düğmesi eklendi (önceki üst çubuk mikrofonu görünmüyordu).
+- PWA: `manifest.webmanifest`, 192/512 ve maskable ikonlar, Apple ana ekran ikonu ve meta etiketleri; "Sesli sohbet" ve "Özet" kısayolları. Service worker yok.
+- Testler: `tests/mobile-summary.test.js` (hesap ve uç nokta), `tests/mobile-kit.test.js` (yardımcılar, manifest, sayfa iskeleti).
+
 ## Aralık 2026 — aylık TÜİK verisi aktarımı
 
 ### 12 Aralık 2026 — Yüklenmiş ayın korunması, kayıt kayıt düzeltme ve geri alma
