@@ -193,4 +193,61 @@ describe('yönetim konsolu (admin-console)', { skip: SKIP_DB && SKIP_REASON }, (
         });
         assert.equal(noName.status, 400, noName.text);
     });
+
+    it('10. e-postayı elle doğrulama: yalnızca superuser; token temizlenir, giriş açılır; denetim kaydı; doğrulanmışta değişiklik yok', async () => {
+        const target = await s.createUser({ role: 'brand_user', verified: false });
+        await s.pool.query(`UPDATE users SET email_verify_token = 'x', email_verify_expires = NOW() + INTERVAL '1 day' WHERE id = $1`, [target.id]);
+
+        const blocked = await s.api('POST', '/api/auth/login', { body: { email: target.email, password: target.password } });
+        assert.equal(blocked.status, 403, blocked.text);
+        assert.equal(blocked.json.code, 'EMAIL_NOT_VERIFIED');
+
+        // Süper olmayan ekip (eski tam yetkili yönetici dahil), müşteri ve tokensız istek reddedilir.
+        const url = `/api/admin/console/users/${target.id}/verify-email`;
+        assert.equal((await s.api('POST', url, { token: admin.token, body: {} })).status, 403);
+        assert.equal((await s.api('POST', url, { token: viewer.token, body: {} })).status, 403);
+        assert.equal((await s.api('POST', url, { token: brandUser.token, body: {} })).status, 403);
+        assert.equal((await s.api('POST', url, { body: {} })).status, 401);
+        let row = (await s.pool.query('SELECT email_verified FROM users WHERE id = $1', [target.id])).rows[0];
+        assert.equal(row.email_verified, false);
+
+        const ok = await s.api('POST', url, { token: superUser.token, body: {} });
+        assert.equal(ok.status, 200, ok.text);
+        assert.equal(ok.json.email_verified, true);
+        assert.equal(ok.json.already_verified, false);
+        row = (await s.pool.query('SELECT email_verified, email_verify_token, email_verify_expires FROM users WHERE id = $1', [target.id])).rows[0];
+        assert.equal(row.email_verified, true);
+        assert.equal(row.email_verify_token, null);
+        assert.equal(row.email_verify_expires, null);
+
+        const login = await s.api('POST', '/api/auth/login', { body: { email: target.email, password: target.password } });
+        assert.equal(login.status, 200, login.text);
+
+        const audit = await auditItems('?action=user.email.verify');
+        const entry = audit.find(i => String(i.target_id) === String(target.id));
+        assert.ok(entry, 'denetim kaydı yazılmalı');
+        assert.equal(Number(entry.actor_user_id), superUser.id);
+
+        // Zaten doğrulanmış: 200, değişiklik yok, ikinci denetim kaydı yok.
+        const again = await s.api('POST', url, { token: superUser.token, body: {} });
+        assert.equal(again.status, 200, again.text);
+        assert.equal(again.json.already_verified, true);
+        const audit2 = (await auditItems('?action=user.email.verify')).filter(i => String(i.target_id) === String(target.id));
+        assert.equal(audit2.length, 1);
+
+        // Artık Süper Yönetici olarak ekibe eklenebilir.
+        const add = await s.api('POST', '/api/admin/console/staff', { token: superUser.token, body: { email: target.email, staff_role: 'super_admin' } });
+        assert.equal(add.status, 201, add.text);
+
+        const missing = await s.api('POST', '/api/admin/console/users/999999999/verify-email', { token: superUser.token, body: {} });
+        assert.equal(missing.status, 404, missing.text);
+        const bad = await s.api('POST', '/api/admin/console/users/abc/verify-email', { token: superUser.token, body: {} });
+        assert.equal(bad.status, 400, bad.text);
+    });
+
+    it('11. /me e-posta gönderiminin yapılandırılıp yapılandırılmadığını bildirir', async () => {
+        const r = await s.api('GET', '/api/admin/console/me', { token: superUser.token });
+        assert.equal(r.status, 200, r.text);
+        assert.equal(typeof r.json.mail_configured, 'boolean');
+    });
 });
