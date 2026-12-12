@@ -10,6 +10,7 @@
 // (model ve yalnız-ses çıkışı jetona kilitli). Uygulama verisi aracı (query_app_data) tarayıcıdan gelen
 // çağrıyla sunucuda, kullanıcının kendi yetkisiyle çalışır.
 const { buildSystemPrompt } = require('./voice-text');
+const { toLiveText, toLiveDeclaration } = require('./tr-speech');
 
 const LIVE_WS_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 const TOKEN_URLS = [
@@ -20,6 +21,7 @@ const TOKEN_URLS = [
 const DEFAULT_LIVE_MODELS = ['gemini-3.8-live', 'gemini-3.1-flash-live-preview'];
 const SESSION_MINUTES = 30;
 const CONNECT_WINDOW_SECONDS = 90;
+const SILENCE_MS = 500;
 
 function liveModels(env = process.env) {
     const own = String(env.VOICE_LIVE_MODEL || '').trim();
@@ -37,7 +39,8 @@ const LIVE_GUIDE = {
     tr: [
         'This is a live voice conversation. The person may know nothing about technology, so be patient, warm and encouraging, and guide them.',
         'Speak natural, everyday Turkish at a calm pace. Keep each reply short (one to three sentences) and end with a gentle offer or question when it helps, so the person knows they can keep talking.',
-        'Before you call query_sales or query_app_data, say a very short filler first, for example "Hemen bakıyorum." Then give the answer.',
+        'When you need data, call query_sales or query_app_data right away. Say a very short filler such as "Hemen bakıyorum." only if you can say it instantly; if you say nothing, the app plays one for you while the data loads.',
+        'When the tool result arrives, start directly with the main figure or the answer in the first sentence. Do not repeat a filler and do not repeat the question.',
         'If you misheard a number or it sounds impossible (for example "bin yüz on beygir"), pass it to the tool anyway; the tool will correct obvious slips and tell you, and you say the assumption aloud. If nothing comes back or there is no data, say so plainly.',
         'If you could not hear or understand, kindly ask them to repeat. If they are silent or unsure, suggest one or two example questions, such as "Geçen ay en çok satan marka hangisi?" or "Konya\'da hangi traktörler satılıyor?"',
         'When the conversation starts you will receive a note that the person opened the call. Greet them in one or two short sentences, say they can simply speak and interrupt you anytime, and give one example question. Do not mention the note.',
@@ -46,7 +49,8 @@ const LIVE_GUIDE = {
     en: [
         'This is a live voice conversation. The person may know nothing about technology, so be patient, warm and encouraging, and guide them.',
         'Keep each reply short (one to three sentences) and end with a gentle offer or question when it helps.',
-        'Before you call query_sales or query_app_data, say a very short filler such as "Let me check." Then give the answer.',
+        'When you need data, call query_sales or query_app_data right away; the app plays a short filler while the data loads.',
+        'When the tool result arrives, start directly with the main figure or the answer. Do not repeat a filler.',
         'If you could not hear or understand, kindly ask them to repeat. If they are silent or unsure, suggest an example question.',
         'When the conversation starts you will receive a note that the person opened the call. Greet them briefly, say they can simply speak and interrupt you anytime, and give one example question. Do not mention the note.',
         'If you receive a note that the person has been silent, check in gently in one short sentence and offer one example question. Do not mention the note.'
@@ -57,36 +61,58 @@ LIVE_GUIDE.zh = LIVE_GUIDE.en;
 const GREETING_NOTE = '(Kullanıcı sesli görüşmeyi şimdi başlattı.)';
 const SILENCE_NOTE = '(Kullanıcı bir süredir sessiz.)';
 
-// Türkçe okunuş: yerli modelin ağzından marka adları ve model kodları İngilizce aksanla çıkmasın.
-// Harflerin Türkçe adları sabit; marka/model okunuşları yönetim panelindeki okunuş sözlüğünden gelir.
+// Türkçe okunuş: doğal sesli model İngilizce yazımı gördüğünde İngilizce aksanla okuyor. Bu yüzden modelin gördüğü
+// her metinde (talimat, araç açıklaması, araç sonucu) marka adları Türkçe okunuşla, model kodlarının harfleri Türkçe
+// harf adlarıyla yazılır (tr-speech toLiveText). Bu talimat yalnızca bunu ve kişinin sesle söylediği kodları anlatır.
 const TR_LETTERS = 'A = a, B = be, C = ce, Ç = çe, D = de, E = e, F = fe, G = ge, H = he, I = ı, İ = i, J = je, K = ka, L = le, M = me, N = ne, O = o, Ö = ö, P = pe, R = re, S = se, Ş = şe, T = te, U = u, Ü = ü, V = ve, W = çift ve, X = iks, Y = ye, Z = ze';
 const MAX_GUIDE_ENTRIES = 200;
 function pronunciationGuide(lexicon) {
     const lines = [
-        'Pronunciation (very important): always speak with a native Turkish accent and Turkish phonetics. Never switch to an English accent, not even for foreign brand names, model names, abbreviations or single letters.',
-        `Read the letters in model codes and abbreviations one by one with their Turkish letter names: ${TR_LETTERS}. Read numbers in Turkish. Examples: TD5 = "te de beş", T6.180 = "te altı yüz seksen", MF 240 = "me fe iki yüz kırk", 5050E = "beş bin elli e".`,
-        'Tool results may end with a "Sesli okunuş" line that tells you how to say names in that result; follow it exactly.'
+        'Pronunciation (very important): you are a native Turkish speaker. Always speak with a native Turkish accent and Turkish phonetics, never with an English accent, not even for foreign brand names, model names, abbreviations or single letters.',
+        'Brand names and model codes in these instructions and in tool results are already written the way they sound in Turkish, for example "Mesi Fırgısın", "Nyu Holland", "te de 5 110" or "5050 e". Say them exactly as written: Turkish letter names and Turkish numbers ("te de beş yüz on", "beş bin elli e"). When you pass a brand or a model to a tool, write it the same way.',
+        `If the person says a model code aloud, read its letters with these Turkish letter names: ${TR_LETTERS}.`
     ];
-    const list = (Array.isArray(lexicon) ? lexicon : [])
-        .filter(e => e && e.term && e.say)
-        .slice(0, MAX_GUIDE_ENTRIES)
-        .map(e => `${String(e.term).slice(0, 80)} = "${String(e.say).slice(0, 160)}"`);
-    if (list.length) lines.push(`Say these names exactly like the Turkish spelling in quotes (written form = how to say it): ${list.join('; ')}.`);
+    const names = Array.from(new Set((Array.isArray(lexicon) ? lexicon : [])
+        .filter(e => e && e.term && e.say && !/\d/.test(e.term) && /^\p{Lu}/u.test(String(e.say)))
+        .map(e => String(e.say).slice(0, 80))))
+        .slice(0, MAX_GUIDE_ENTRIES);
+    if (names.length) lines.push(`Brand names, written the way you say them: ${names.join(', ')}.`);
     return lines.join('\n');
 }
 
-// Veri aracı sonucuna okunuş ipuçları eklenir; asıl metin (ve sorgulanabilir adlar) değişmez.
+// Eski biçim: sonuca okunuş ipuçları satırı. Canlı görüşme artık metni doğrudan Türkçe yazımla gönderiyor;
+// bu işlev geriye dönük uyumluluk için duruyor.
 function withSpeechHints(result, hints) {
     if (!Array.isArray(hints) || !hints.length) return result;
     return `${result}\n\nSesli okunuş: ${hints.map(([w, say]) => `${w} = "${say}"`).join('; ')}`;
 }
 
+// Bekleme sözleri: model veriyi beklerken sessizlik olmasın diye istemci, modelle aynı sesle önceden hazırlanmış
+// bu kısa cümleleri çalar. start: soru biter bitmez / araç çağrılınca; wait: sonuç birkaç saniyede gelmezse.
+const FILLERS = {
+    tr: {
+        start: ['Hemen bakıyorum.', 'Bir saniye, rakamlara bakıyorum.', 'Tamam, hemen kontrol ediyorum.'],
+        wait: ['Rakamları topluyorum, az kaldı.']
+    },
+    en: {
+        start: ['Let me check.', 'One moment, looking at the numbers.'],
+        wait: ['Pulling the figures together, almost there.']
+    }
+};
+function fillerTexts(lang) {
+    const f = FILLERS[lang] || FILLERS.tr;
+    return f.start.map(text => ({ kind: 'start', text })).concat(f.wait.map(text => ({ kind: 'wait', text })));
+}
+
 // İstemcinin bağlantıda göndereceği ayar iletisi (camelCase, WebSocket biçimi).
-function buildLiveSetup({ model, lang, latest, persona, voice, webSearch, queryTool, resumeHandle, lexicon }) {
-    const parts = [buildSystemPrompt(lang, latest, persona)].concat(LIVE_GUIDE[lang] || LIVE_GUIDE.tr);
-    if ((lang || 'tr') === 'tr') parts.push(pronunciationGuide(lexicon));
-    const system = parts.join('\n\n');
-    const tools = [{ functionDeclarations: [{ name: queryTool.name, description: queryTool.description, parameters: queryTool.parameters }] }];
+// compiled: derlenmiş okunuş sözlüğü; aliases: Map, bu görüşmede yazımı değişen model kodları buraya kaydedilir.
+function buildLiveSetup({ model, lang, latest, persona, voice, webSearch, queryTool, resumeHandle, lexicon, compiled, aliases }) {
+    const isTr = (lang || 'tr') === 'tr';
+    const speakable = text => (isTr ? toLiveText(text, { compiled, aliases }) : text);
+    let system = speakable([buildSystemPrompt(lang, latest, persona)].concat(LIVE_GUIDE[lang] || LIVE_GUIDE.tr).join('\n\n'));
+    if (isTr) system += `\n\n${pronunciationGuide(lexicon || (compiled && compiled.list))}`;
+    const decl = { name: queryTool.name, description: queryTool.description, parameters: queryTool.parameters };
+    const tools = [{ functionDeclarations: [isTr ? toLiveDeclaration(decl, { compiled, aliases }) : decl] }];
     if (webSearch) tools.push({ googleSearch: {} });
     const setup = {
         model: `models/${model}`,
@@ -101,8 +127,8 @@ function buildLiveSetup({ model, lang, latest, persona, voice, webSearch, queryT
                 // Başlangıç duyarlılığı düşük: hoparlörden gelen kendi sesiyle sözü kesilmesin.
                 startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
                 prefixPaddingMs: 120,
-                // Yavaş konuşanlar için düşünme payı: ~0,8 sn sessizlikte söz modele geçer.
-                silenceDurationMs: 800
+                // Söz ~0,5 sn sessizlikte modele geçer (eskiden 0,8 sn): cevap daha erken başlar.
+                silenceDurationMs: SILENCE_MS
             },
             activityHandling: 'START_OF_ACTIVITY_INTERRUPTS'
         },
@@ -157,4 +183,4 @@ async function createLiveToken(key, model, fetchImpl = fetch, now = Date.now()) 
     throw e;
 }
 
-module.exports = { LIVE_WS_URL, GREETING_NOTE, SILENCE_NOTE, pronunciationGuide, withSpeechHints, liveModels, liveAvailable, buildLiveSetup, createLiveToken, DEFAULT_LIVE_MODELS };
+module.exports = { LIVE_WS_URL, GREETING_NOTE, SILENCE_NOTE, SILENCE_MS, FILLERS, fillerTexts, pronunciationGuide, withSpeechHints, liveModels, liveAvailable, buildLiveSetup, createLiveToken, DEFAULT_LIVE_MODELS };

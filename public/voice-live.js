@@ -15,7 +15,9 @@
     const IN_RATE = 16000;
     const OUT_RATE = 24000;
     const SPEECH_RMS = 0.02;          // bu düzeyin üstü "konuşuyor" sayılır (yalnız ekrandaki durum için)
-    const END_SILENCE_MS = 900;       // konuşma bitince "düşünüyorum"a geçiş
+    const END_SILENCE_MS = 600;       // konuşma bitince "düşünüyorum"a geçiş
+    const FILLER_THINK_MS = 1400;     // söz bittikten sonra bu kadar ses gelmezse kısa bir bekleme sözü çalınır
+    const FILLER_WAIT_MS = 3500;      // veri sorgusu bu kadar sürerse ikinci bekleme sözü
     const THINK_WATCHDOG_MS = 15000;  // cevap gelmezse yeniden dinlemeye dön
     const SETUP_TIMEOUT_MS = 12000;
     const NUDGE_AFTER_MS = 25000;     // uzun sessizlikte nazikçe yol göster
@@ -155,6 +157,8 @@
     // opts.onState(state): connecting | listening | hearing | thinking | tool | speaking | reconnecting | ended
     // opts.onCaption(text, who): 'user' | 'bot'
     // opts.onEnd(reason, err): görüşme kendiliğinden bittiyse (bağlanamadı, koptu, mikrofon izni yok)
+    // opts.loadFillers() -> [{ kind: 'start'|'wait', audio: base64 (wav), mime }]: modelle aynı sesle bekleme sözleri
+    // opts.onMetrics(m): her cevabın ilk sesinde ölçümler (ms): sözün bitişinden ilk sese, veri sorgusu süresi
     // start() tıklama içinde, beklemeden çağrılmalı (ses bağlamı ancak dokunuşla açılır).
     function createLiveSession(opts) {
         const o = opts || {};
@@ -164,7 +168,9 @@
             setupDone: false, everSetup: false, handle: '', reconnects: 0, setupTimer: null,
             playHead: 0, sources: new Set(), turnDone: false, micLevel: 0,
             loudRun: 0, lastLoud: 0, thinkTimer: null, lastActivity: 0, nudges: 0, nudgeTimer: null,
-            cancelled: new Set(), userText: '', botText: '', botFresh: true, greeted: false
+            cancelled: new Set(), userText: '', botText: '', botFresh: true, greeted: false,
+            fillers: { start: [], wait: [] }, lastFiller: null, turnAudio: true, fillerPlayed: false, userSpoke: false,
+            fillerTimer: null, waitTimer: null, toolPending: 0, tEnd: 0, tInput: 0, tToolStart: 0, toolMs: 0, tToolDone: 0
         };
 
         function setState(st) {
@@ -177,8 +183,74 @@
                 s.thinkTimer = setTimeout(() => { if (s.state === 'thinking') setState('listening'); }, THINK_WATCHDOG_MS);
             }
             if (st === 'listening') s.lastActivity = Date.now();
+            if (st === 'hearing') newUserTurn();
+            if (st !== 'thinking') clearTimeout(s.fillerTimer);
             try { if (o.onState) o.onState(st); } catch (_) { /* yok say */ }
         }
+        // Kullanıcı konuşmaya başladı: yeni bir soru-cevap turu.
+        function newUserTurn() {
+            s.turnAudio = false;
+            s.fillerPlayed = false;
+            s.userSpoke = false;
+            s.tEnd = 0;
+            s.tInput = 0;
+            s.toolMs = 0;
+            s.tToolDone = 0;
+        }
+
+        // ---- bekleme sözleri ----
+        function loadFillers() {
+            if (typeof o.loadFillers !== 'function' || !s.ctx || !s.ctx.decodeAudioData) return;
+            Promise.resolve().then(() => o.loadFillers()).then(items => {
+                (Array.isArray(items) ? items : []).forEach(it => {
+                    if (!it || !it.audio || (it.kind !== 'start' && it.kind !== 'wait') || !s.ctx) return;
+                    const bytes = base64ToBytes(String(it.audio));
+                    const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+                    let took = false; // tarayıcı hem geri çağırır hem söz verir: bir kez eklenir
+                    const done = ab => { if (ab && !took && !s.stopped) { took = true; s.fillers[it.kind].push(ab); } };
+                    try {
+                        const p = s.ctx.decodeAudioData(buf, done, () => {});
+                        if (p && typeof p.then === 'function') p.then(done, () => {});
+                    } catch (_) { /* yok say */ }
+                });
+            }).catch(() => {});
+        }
+        function playFiller(kind) {
+            const list = s.fillers[kind] || [];
+            if (!s.ctx || s.stopped || !list.length || s.sources.size) return false;
+            const pool = list.length > 1 ? list.filter(b => b !== s.lastFiller) : list;
+            const buf = pool[Math.floor(Math.random() * pool.length)];
+            s.lastFiller = buf;
+            const src = s.ctx.createBufferSource();
+            src.buffer = buf;
+            src.connect(s.outGain);
+            const at = Math.max(s.ctx.currentTime + 0.02, s.playHead);
+            src.start(at);
+            s.playHead = at + buf.duration;
+            s.sources.add(src);
+            src.onended = () => { s.sources.delete(src); afterPlayback(); };
+            s.fillerPlayed = true;
+            return true;
+        }
+        // Söz bitti, model henüz konuşmadı: kısa süre içinde ses gelmezse "Hemen bakıyorum" gibi bir söz çalınır.
+        function armThinkFiller() {
+            clearTimeout(s.fillerTimer);
+            s.fillerTimer = setTimeout(() => {
+                if (s.state === 'thinking' && s.userSpoke && !s.turnAudio && !s.fillerPlayed) playFiller('start');
+            }, FILLER_THINK_MS);
+        }
+
+        // Ölçüm: sözün bitişi (mikrofondan) bilinmiyorsa modelin duyduğu son metnin geldiği an kullanılır.
+        function report() {
+            const from = s.tEnd || s.tInput;
+            if (!from) return;
+            const now = Date.now();
+            const m = { afterSpeechMs: now - from, toolMs: s.toolMs || 0, afterToolMs: s.tToolDone ? now - s.tToolDone : 0, filler: s.fillerPlayed };
+            s.tEnd = 0;
+            s.tInput = 0;
+            try { if (o.onMetrics) o.onMetrics(m); } catch (_) { /* yok say */ }
+        }
+
         function caption(text, who) { try { if (o.onCaption) o.onCaption(text, who); } catch (_) { /* yok say */ } }
 
         function send(str) {
@@ -226,7 +298,11 @@
                 if (s.loudRun >= 3 && s.state === 'listening') { s.nudges = 0; setState('hearing'); }
             } else {
                 s.loudRun = 0;
-                if (s.state === 'hearing' && now - s.lastLoud > END_SILENCE_MS) setState('thinking');
+                if (s.state === 'hearing' && now - s.lastLoud > END_SILENCE_MS) {
+                    s.tEnd = Math.max(s.lastLoud, now - 5000);
+                    setState('thinking');
+                    armThinkFiller();
+                }
             }
         }
 
@@ -256,8 +332,11 @@
                     caption(s.userText.trim(), 'user');
                     s.botFresh = true;
                     if (s.state === 'listening') setState('hearing');
+                    if (e.text.trim()) { s.userSpoke = true; s.tInput = Date.now(); }
                     break;
                 case 'audio':
+                    if (!s.turnAudio) { s.turnAudio = true; report(); }
+                    clearTimeout(s.fillerTimer);
                     if (s.state !== 'speaking') {
                         s.turnDone = false;
                         setState('speaking');
@@ -292,14 +371,27 @@
         async function runTools(calls) {
             if (!calls || !calls.length) return;
             setState('tool');
+            // Model veriyi beklerken sessiz kalmasın: henüz bir şey söylemediyse hemen kısa bir söz çalınır,
+            // sorgu uzarsa bir tane daha.
+            if (!s.turnAudio && !s.fillerPlayed) playFiller('start');
+            s.toolPending++;
+            clearTimeout(s.waitTimer);
+            s.waitTimer = setTimeout(() => { if (s.toolPending) playFiller('wait'); }, FILLER_WAIT_MS);
+            const t0 = Date.now();
+            // Birden çok çağrı aynı anda çalıştırılır (sırayla değil).
+            const results = await Promise.all(calls.map(c => Promise.resolve()
+                .then(() => o.runTool(c.name, c.args || {}))
+                .catch(() => 'Veri sorgusu şu an çalışmadı.')));
+            s.toolPending = Math.max(0, s.toolPending - 1);
+            if (!s.toolPending) clearTimeout(s.waitTimer);
+            if (s.stopped) return;
+            s.toolMs += Date.now() - t0;
+            s.tToolDone = Date.now();
             const responses = [];
-            for (const c of calls) {
-                let result;
-                try { result = await o.runTool(c.name, c.args || {}); } catch (err) { result = 'Veri sorgusu şu an çalışmadı.'; }
-                if (s.stopped) return;
-                if (s.cancelled.has(c.id)) continue;
-                responses.push({ id: c.id, name: c.name, response: { result: String(result || '') } });
-            }
+            calls.forEach((c, i) => {
+                if (s.cancelled.has(c.id)) return;
+                responses.push({ id: c.id, name: c.name, response: { result: String(results[i] || '') } });
+            });
             if (responses.length) send(toolResponseMessage(responses));
             if (s.state === 'tool') setState('thinking');
         }
@@ -411,6 +503,7 @@
             s.anData = new Uint8Array(s.analyser.fftSize);
             s.outGain.connect(s.analyser);
             s.analyser.connect(s.ctx.destination);
+            loadFillers();
             setState('connecting');
             return navigator.mediaDevices.getUserMedia({
                 audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
@@ -430,6 +523,8 @@
             s.stopped = true;
             clearTimeout(s.setupTimer);
             clearTimeout(s.thinkTimer);
+            clearTimeout(s.fillerTimer);
+            clearTimeout(s.waitTimer);
             clearInterval(s.nudgeTimer);
             const ws = s.ws;
             s.ws = null;
@@ -448,7 +543,7 @@
 
         // Kürenin parlaklığı için 0..1 ses düzeyi: konuşurken modelin sesi, dinlerken mikrofon.
         function level() {
-            if (s.state === 'speaking' && s.analyser) {
+            if ((s.state === 'speaking' || s.sources.size) && s.analyser) {
                 s.analyser.getByteTimeDomainData(s.anData);
                 let sum = 0;
                 for (let i = 0; i < s.anData.length; i++) { const v = (s.anData[i] - 128) / 128; sum += v * v; }

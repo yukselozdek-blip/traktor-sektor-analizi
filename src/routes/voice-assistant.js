@@ -17,7 +17,7 @@ const { logAdminAudit } = require('../lib/admin-audit');
 const { requirePermission } = require('../middleware/permissions');
 const { createAiSettingsStore, PROVIDERS, TTS_VOICES, MINIMAX_TTS_MODELS, MINIMAX_VOICES, MINIMAX_REGIONS,
     GEMINI_TTS_MODELS, GEMINI_VOICES, GEMINI_PACES, redactSecrets } = require('../lib/ai-settings');
-const { normalizeTurkishSpeech, speechHints } = require('../lib/tr-speech');
+const { normalizeTurkishSpeech, toLiveText, toLiveDeclaration, fromLiveName, fromLiveModel, fromLiveText } = require('../lib/tr-speech');
 const { createPronunciationStore, validateEntry } = require('../lib/pronunciations');
 
 // Sağlayıcı hata ayrıntısını kayda/yöneticiye göstermeden önce temizler: kayıtlı anahtarlar her zaman gizlenir.
@@ -49,6 +49,9 @@ const MAX_AUDIO_B64 = 900 * 1024; // ~650 KB ses (yaklaşık 1 dakika)
 const HISTORY_TURNS = 6;
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_SESSIONS = 5000;
+const LATEST_TTL_MS = 60 * 1000;          // en son veri dönemi önbelleği
+const LIVE_ALIAS_TTL_MS = 60 * 60 * 1000;  // canlı görüşmede model kodu yazılışları
+const FILLER_RETRY_MS = 5 * 60 * 1000;     // bekleme sözleri üretilemediyse yeniden deneme aralığı
 const ANSWER_TTL_MS = 15 * 60 * 1000;
 const MAX_SPEAK_PER_ANSWER = 2;
 const MAX_SPEAK_CHARS = 3000;
@@ -76,6 +79,41 @@ module.exports = function registerVoiceAssistant(app, ctx) {
         : (cfg.sttMode === 'openai' ? 'openai' : (cfg.geminiTts && cfg.geminiTts.key ? 'gemini' : null));
     const lexicon = ctx.pronunciationStore || createPronunciationStore(pool);
     const salesQuery = ctx.salesQuery || salesLib.createSalesQuery(pool);
+
+    // Verideki en son dönem: her soruda iki sorgu yerine bir dakikalık önbellek. Sunucudaki iki farklı biçim
+    // ({ year, month } ya da { maxYear, maxMonth }) tek biçime getirilir.
+    let latestCache = null;
+    async function latestPeriod() {
+        if (latestCache && Date.now() - latestCache.at < LATEST_TTL_MS) return latestCache.value;
+        let raw = null;
+        try { raw = await getLatestSalesPeriod(); } catch (_) { raw = null; }
+        const year = raw ? Number(raw.year || raw.maxYear) || null : null;
+        const value = year ? { year, month: Number(raw.month || raw.maxMonth) || 12 } : null;
+        latestCache = { at: Date.now(), value };
+        return value;
+    }
+
+    // Canlı görüşmede modele giden metinde model kodları Türkçe harf adlarıyla yazılır ("TD5.110" -> "te de 5 110").
+    // Model araca bu yazımla döndüğünde asıl koda çevirebilmek için kullanıcı başına küçük bir eşleme tutulur.
+    const liveAliasStore = new Map(); // userId -> { ts, map }
+    function liveAliases(uid) {
+        const now = Date.now();
+        let e = liveAliasStore.get(uid);
+        if (!e || now - e.ts > LIVE_ALIAS_TTL_MS) {
+            if (!e && liveAliasStore.size >= MAX_SESSIONS) liveAliasStore.delete(liveAliasStore.keys().next().value);
+            e = { ts: now, map: new Map() };
+            liveAliasStore.set(uid, e);
+        }
+        e.ts = now;
+        return e.map;
+    }
+    // Modelin araç çağrısındaki Türkçe yazımlı adları veritabanındaki adlara çevirir.
+    function salesArgsFromLive(args, compiled, aliases) {
+        const out = Object.assign({}, args);
+        if (Array.isArray(out.brands)) out.brands = out.brands.map(b => fromLiveName(b, compiled));
+        if (typeof out.model === 'string') out.model = fromLiveModel(fromLiveName(out.model, compiled), aliases);
+        return out;
+    }
 
     // Yapılandırılmış satış sorgusu (beygir aralığı, marka, il, dönem…): kesin rakam ya da açık "veri yok".
     // Veritabanı hatasında model sessiz kalmasın diye söylenebilir bir cümle döner.
@@ -242,8 +280,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                     answer = toSpeechText(r.answer);
                     used.app_data = true;
                 } else {
-                    let latest = null;
-                    try { latest = await getLatestSalesPeriod(); } catch (_) { latest = null; }
+                    const latest = await latestPeriod();
                     const tools = [Object.assign({}, SALES_TOOL, { run: args => runSalesTool(args, latest) }), Object.assign({}, QUERY_TOOL, {
                         run: async args => {
                             const q = String(args.question || '').replace(/\s+/g, ' ').trim().slice(0, 500);
@@ -307,16 +344,17 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             const idx = Number.isInteger(b.model_index) && b.model_index >= 0 && b.model_index < models.length ? b.model_index : 0;
             const model = models[idx];
             const resumeHandle = typeof b.resume_handle === 'string' && /^[A-Za-z0-9_\-=.:/+]{1,512}$/.test(b.resume_handle) ? b.resume_handle : null;
-            let latest = null;
-            try { latest = await getLatestSalesPeriod(); } catch (_) { latest = null; }
-            // Okunuş sözlüğü (marka/model adları) sistem talimatına eklenir: model bunları Türkçe aksanla söyler.
-            let compiled = null;
-            try { compiled = await lexicon.compiled(); } catch (_) { compiled = null; }
+            // Okunuş sözlüğü (marka/model adları): modelin gördüğü her metinde adlar Türkçe yazımla geçer.
+            const [latest, compiled] = await Promise.all([
+                latestPeriod(),
+                lexicon.compiled().catch(() => null)
+            ]);
+            const aliases = liveAliases(uid);
             const setup = live.buildLiveSetup({
                 model, lang, latest, persona: cfg.persona, voice: cfg.geminiTts.voice,
-                webSearch: cfg.webSearch, queryTool: QUERY_TOOL, resumeHandle, lexicon: compiled ? compiled.list : []
+                webSearch: cfg.webSearch, queryTool: QUERY_TOOL, resumeHandle, compiled, aliases
             });
-            salesLib.addToLiveSetup(setup, SALES_TOOL);
+            salesLib.addToLiveSetup(setup, lang === 'tr' ? toLiveDeclaration(SALES_TOOL, { compiled, aliases }) : SALES_TOOL);
             const tok = await createLiveToken(cfg.geminiTts.key, model);
             if (!resumeHandle) await recordAiUsage(uid, 'voice_assistant', String(model).slice(0, 80), 0, 0, req);
             res.json({
@@ -334,31 +372,79 @@ module.exports = function registerVoiceAssistant(app, ctx) {
 
     const toolLimiter = userLimiter('live-tool', 30, 'Çok fazla veri sorgusu. Bir dakika sonra tekrar deneyin.');
     app.post('/api/voice/live/tool', authMiddleware, featureGate(), toolLimiter, voiceDailyLimit, async (req, res) => {
+        const t0 = Date.now();
         const uid = req.user.id;
+        // Kullanım kaydı cevabı bekletmesin: sonuç modele hemen gider, kayıt arkadan yazılır.
+        const logUsage = () => Promise.resolve()
+            .then(() => recordAiUsage(uid, 'voice_assistant', 'live-data', 0, 0, req))
+            .catch(err => console.error('voice live usage log error:', err && err.message));
         try {
             const b = req.body || {};
+            const lang = LANGS[b.lang] ? b.lang : 'tr';
+            const isTr = lang === 'tr';
+            const compiled = isTr ? await lexicon.compiled().catch(() => null) : null;
+            const aliases = liveAliases(uid);
+            // Sonuçtaki marka ve model adları Türkçe yazımla gider (model İngilizce aksana kaymasın).
+            const speakable = text => (isTr ? toLiveText(text, { compiled, aliases }) : text);
+            const args = b.args && typeof b.args === 'object' && !Array.isArray(b.args) ? b.args : {};
             if (b.name === SALES_TOOL.name) {
-                let latest = null;
-                try { latest = await getLatestSalesPeriod(); } catch (_) { latest = null; }
-                const args = b.args && typeof b.args === 'object' && !Array.isArray(b.args) ? b.args : {};
-                const result = await runSalesTool(args, latest);
-                await recordAiUsage(uid, 'voice_assistant', 'live-data', 0, 0, req);
-                return res.json({ ok: true, result });
+                const latest = await latestPeriod();
+                const result = await runSalesTool(isTr ? salesArgsFromLive(args, compiled, aliases) : args, latest);
+                logUsage();
+                return res.json({ ok: true, result: speakable(result), elapsed_ms: Date.now() - t0 });
             }
             if (b.name !== QUERY_TOOL.name) return res.status(400).json({ ok: false, error: 'Bilinmeyen araç' });
-            const q = String((b.args && b.args.question) || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+            let q = String(args.question || '').replace(/\s+/g, ' ').trim().slice(0, 500);
             if (!q) return res.json({ ok: true, result: 'Soru boş.' });
-            const lang = LANGS[b.lang] ? b.lang : 'tr';
+            if (isTr) q = fromLiveText(q, { compiled, aliases });
             const r = await resolveAssistantQuestion(q, `voice:${uid}`);
-            await recordAiUsage(uid, 'voice_assistant', 'live-data', 0, 0, req);
+            logUsage();
             const result = String((r && r.answer) || 'Veri bulunamadı.').slice(0, 6000);
-            // Sonuçta geçen marka/model adlarının Türkçe okunuşu sona eklenir (adların kendisi değişmez).
-            let hints = [];
-            try { hints = speechHints(result, { lang, compiled: await lexicon.compiled() }); } catch (_) { hints = []; }
-            res.json({ ok: true, result: live.withSpeechHints(result, hints) });
+            res.json({ ok: true, result: speakable(result), elapsed_ms: Date.now() - t0 });
         } catch (err) {
             logRouteError(req, err, 'POST /api/voice/live/tool');
             res.status(500).json({ ok: false, error: 'Veri sorgusu çalışmadı' });
+        }
+    });
+
+    // Bekleme sözleri: modelle aynı sesle (Gemini, yöneticinin seçtiği ses) bir kez seslendirilip bellekte tutulur.
+    // İstemci görüşme başında alır; soru biter bitmez ya da veri beklenirken çalar, böylece sessizlik kalmaz.
+    const fillerCache = new Map(); // `${voice}|${lang}` -> { at, items } ya da { at, pending }
+    async function fillersFor(cfg, lang) {
+        const g = cfg.geminiTts || {};
+        const key = `${g.voice || 'Sulafat'}|${g.model || ''}|${g.pace || ''}|${lang}`;
+        const hit = fillerCache.get(key);
+        if (hit && hit.items && hit.items.length) return hit.items;
+        if (hit && hit.pending) return hit.pending;
+        if (hit && Date.now() - hit.at < FILLER_RETRY_MS) return [];
+        const pending = Promise.all(live.fillerTexts(lang).map(async f => {
+            try {
+                const r = await speakGemini({ key: g.key, model: g.model, voice: g.voice, pace: g.pace, style: g.style, lang }, f.text);
+                const audio = r && r.audio ? Buffer.from(r.audio) : null;
+                return audio && audio.length ? { kind: f.kind, text: f.text, mime: r.mime || 'audio/wav', audio: audio.toString('base64') } : null;
+            } catch (err) {
+                console.error('voice filler tts error:', safeDetail(err && (err.detail || err.message), cfg));
+                return null;
+            }
+        })).then(list => {
+            const items = list.filter(Boolean);
+            fillerCache.set(key, { at: Date.now(), items });
+            return items;
+        });
+        fillerCache.set(key, { at: Date.now(), pending });
+        return pending;
+    }
+    app.get('/api/voice/live/fillers', authMiddleware, featureGate(), audioLimiter, async (req, res) => {
+        try {
+            const cfg = await store.getRuntime();
+            if (!live.liveAvailable(cfg, liveEnv)) return res.json({ ok: true, items: [] });
+            const lang = LANGS[req.query.lang] ? req.query.lang : 'tr';
+            const items = await fillersFor(cfg, lang);
+            res.set('Cache-Control', 'private, max-age=3600');
+            res.json({ ok: true, items });
+        } catch (err) {
+            logRouteError(req, err, 'GET /api/voice/live/fillers');
+            res.json({ ok: true, items: [] });
         }
     });
 
