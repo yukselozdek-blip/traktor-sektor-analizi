@@ -15,6 +15,25 @@ const { logRouteError } = require('../lib/log-error');
 const { logAdminAudit } = require('../lib/admin-audit');
 const { requirePermission } = require('../middleware/permissions');
 const { createAiSettingsStore, PROVIDERS, TTS_VOICES, MINIMAX_TTS_MODELS, MINIMAX_VOICES, MINIMAX_REGIONS, redactSecrets } = require('../lib/ai-settings');
+
+// Sağlayıcı hata ayrıntısını kayda/yöneticiye göstermeden önce temizler: kayıtlı anahtarlar her zaman gizlenir.
+function safeDetail(detail, cfg) {
+    let out = String(redactSecrets(detail) == null ? '' : redactSecrets(detail));
+    const keys = cfg ? [cfg.apiKey, cfg.voiceKey, cfg.minimaxTts && cfg.minimaxTts.key] : [];
+    for (const k of keys) if (k && String(k).length >= 8) out = out.split(String(k)).join('***');
+    return out.replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+// Asistanın uygulama verisine eriştiği araç (şema). Çalıştırma işlevi çağrı yerinde eklenir.
+const QUERY_TOOL = {
+    name: 'query_app_data',
+    description: 'Queries the Traktör Sektör Analizi database: Turkish tractor registrations (TÜİK) by brand, model, province, region, HP segment, drive type and year; market share; trends; revenue estimates; technical specifications. Input one precise data question in Turkish. Returns a Turkish answer with figures.',
+    parameters: {
+        type: 'object',
+        properties: { question: { type: 'string', description: 'One precise data question in Turkish, e.g. "2025 yılında en çok satan 5 marka"' } },
+        required: ['question']
+    }
+};
 const providers = require('../lib/ai-providers');
 const { toSpeechText, buildSystemPrompt, LANGS } = require('../lib/voice-text');
 
@@ -155,8 +174,9 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             const uid = req.user.id;
             const text = req.voiceText;
             const lang = req.voiceLang;
+            let cfg = null;
             try {
-                const cfg = await store.getRuntime();
+                cfg = await store.getRuntime();
                 let answer = '';
                 let model = 'assistant';
                 let usage = { input: 0, output: 0 };
@@ -173,21 +193,14 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 } else {
                     let latest = null;
                     try { latest = await getLatestSalesPeriod(); } catch (_) { latest = null; }
-                    const tools = [{
-                        name: 'query_app_data',
-                        description: 'Queries the Traktör Sektör Analizi database: Turkish tractor registrations (TÜİK) by brand, model, province, region, HP segment, drive type and year; market share; trends; revenue estimates; technical specifications. Input one precise data question in Turkish. Returns a Turkish answer with figures.',
-                        parameters: {
-                            type: 'object',
-                            properties: { question: { type: 'string', description: 'One precise data question in Turkish, e.g. "2025 yılında en çok satan 5 marka"' } },
-                            required: ['question']
-                        },
+                    const tools = [Object.assign({}, QUERY_TOOL, {
                         run: async args => {
                             const q = String(args.question || '').replace(/\s+/g, ' ').trim().slice(0, 500);
                             if (!q) return 'Soru boş.';
                             const r = await resolveAssistantQuestion(q, `voice:${uid}`);
                             return (r && r.answer) || 'Veri bulunamadı.';
                         }
-                    }];
+                    })];
                     const result = await runChat(cfg, {
                         system: buildSystemPrompt(lang, latest, cfg.persona),
                         history: getHistory(uid),
@@ -197,7 +210,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                     });
                     answer = toSpeechText(result.text);
                     if (result.refused && !answer) answer = lang === 'en' ? 'I can\'t help with that one, sorry.' : lang === 'zh' ? '抱歉，这个问题我无法回答。' : 'Bu konuda yardımcı olamıyorum, kusura bakmayın.';
-                    if (!answer) throw new providers.ProviderError(502, 'boş yanıt');
+                    if (!answer) throw new providers.ProviderError(502, 'boş yanıt (düşünce etiketleri çıkarıldıktan sonra konuşulacak metin kalmadı)');
                     model = result.model || cfg.model;
                     usage = result.usage || usage;
                     used = { app_data: result.toolsUsed.has('query_app_data'), web: result.toolsUsed.has('web_search') };
@@ -209,9 +222,13 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 res.json({ ok: true, answer, answer_id: answerId, lang, used, elapsed_ms: Date.now() - t0 });
             } catch (err) {
                 if (err instanceof providers.ProviderError) {
-                    console.error(`voice ask provider error: status=${err.status} detail=${err.detail}`);
+                    const detail = safeDetail(err.detail, cfg);
+                    console.error(`voice ask provider error: status=${err.status} detail=${detail}`);
                     const status = err.status === 504 ? 504 : 502;
-                    return res.status(status).json({ ok: false, error: 'Asistan şu an yanıt veremiyor. Lütfen biraz sonra tekrar deneyin.', elapsed_ms: Date.now() - t0 });
+                    let msg = 'Asistan şu an yanıt veremiyor. Lütfen biraz sonra tekrar deneyin.';
+                    // Yöneticiye sağlayıcının asıl hatası gösterilir (anahtar her zaman gizlenir); müşteriler yalnızca genel mesajı görür.
+                    if (req.user && req.user.role === 'admin') msg += ` (Yönetici bilgisi: sağlayıcı ${err.status}: ${detail})`;
+                    return res.status(status).json({ ok: false, error: msg, elapsed_ms: Date.now() - t0 });
                 }
                 logRouteError(req, err, 'POST /api/voice/ask');
                 return res.status(500).json({ ok: false, error: 'Soru işlenirken hata oluştu. Lütfen tekrar deneyin.', elapsed_ms: Date.now() - t0 });
@@ -226,7 +243,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             res.json({ ok: true, text: text.slice(0, MAX_TEXT_CHARS) });
         } catch (err) {
             if (err instanceof providers.ProviderError) {
-                console.error(`voice transcribe provider error: status=${err.status} detail=${err.detail}`);
+                console.error(`voice transcribe provider error: status=${err.status} detail=${safeDetail(err.detail, null)}`);
                 return res.status(502).json({ ok: false, error: 'Ses yazıya çevrilemedi. Lütfen tekrar deneyin veya yazarak sorun.' });
             }
             logRouteError(req, err, 'POST /api/voice/transcribe');
@@ -249,7 +266,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             res.send(audio);
         } catch (err) {
             if (err instanceof providers.ProviderError) {
-                console.error(`voice speak provider error: mode=tts status=${err.status} detail=${err.detail}`);
+                console.error(`voice speak provider error: mode=tts status=${err.status} detail=${safeDetail(err.detail, null)}`);
                 return res.status(502).json({ ok: false, error: 'Cevap seslendirilemedi' });
             }
             logRouteError(req, err, 'POST /api/voice/speak');
@@ -307,16 +324,25 @@ module.exports = function registerVoiceAssistant(app, ctx) {
     // Kayıtlı ayarlarla küçük bir deneme çağrısı (sağlayıcıda çok küçük bir ücret doğurabilir).
     app.post('/api/admin/console/ai-settings/test', authMiddleware, requirePermission('ai.manage'), async (req, res) => {
         const t0 = Date.now();
+        let testCfg = null;
         try {
-            const cfg = await store.getRuntime();
+            const cfg = testCfg = await store.getRuntime();
             if (!cfg.apiKey || !cfg.model) return res.status(400).json({ ok: false, error: 'Önce model ve API anahtarını kaydedin' });
             if (PROVIDERS[cfg.provider].needs_base_url && !cfg.baseUrl) return res.status(400).json({ ok: false, error: 'Uç nokta adresi eksik' });
-            const r = await runChat(cfg, { system: 'You are a connectivity check.', userText: 'Reply with the single word: OK', tools: [], webSearch: false });
+            // Asistanın gerçek çağrısıyla aynı biçim: araç tanımı da gönderilir, böylece şema/parametre reddi burada görünür.
+            const probeTool = Object.assign({}, QUERY_TOOL, { run: async () => 'Bağlantı denemesi: veri sorgusu çalıştırılmadı.' });
+            const r = await runChat(cfg, { system: 'You are a connectivity check. Do not call any tool.', userText: 'Reply with the single word: OK', tools: [probeTool], webSearch: false });
+            const reply = String(r.text || '').trim();
+            if (!reply) {
+                return res.json({ ok: false, error: 'Sağlayıcı boş yanıt döndürdü; asistan bu ayarlarla cevap veremez.', elapsed_ms: Date.now() - t0 });
+            }
             await logAdminAudit(pool, req, 'ai_settings.test', 'ai_settings', '1', { ok: true, provider: cfg.provider, model: cfg.model });
-            res.json({ ok: true, model: r.model, reply: String(r.text || '').slice(0, 80), elapsed_ms: Date.now() - t0 });
+            res.json({ ok: true, model: r.model, reply: reply.slice(0, 80), elapsed_ms: Date.now() - t0 });
         } catch (err) {
             if (err instanceof providers.ProviderError) {
-                return res.json({ ok: false, error: `Sağlayıcı ${err.status} döndü: ${redactSecrets(err.detail)}`, elapsed_ms: Date.now() - t0 });
+                const detail = safeDetail(err.detail, testCfg);
+                console.error(`ai settings test provider error: status=${err.status} detail=${detail}`);
+                return res.json({ ok: false, error: `Sağlayıcı ${err.status} döndü: ${detail}`, elapsed_ms: Date.now() - t0 });
             }
             logRouteError(req, err, 'POST /api/admin/console/ai-settings/test');
             res.status(500).json({ ok: false, error: 'Sunucu hatası' });

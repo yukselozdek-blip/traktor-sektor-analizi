@@ -7,7 +7,7 @@
 //  - openai_compatible : /chat/completions + fonksiyon araçları (web araması yok)
 // Uygulama verisi, modele "query_app_data" aracı olarak verilir (mevcut asistan motoru).
 // Ses: OpenAI konuşma tanıma (transcriptions) ve sesli okuma (audio/speech), yöneticinin seçimine bağlı.
-const { redactSecrets } = require('./ai-settings');
+const { redactSecrets, minimaxOrigin } = require('./ai-settings');
 
 const CALL_TIMEOUT_MS = 30000;
 const MAX_TOOL_ROUNDS = 4;
@@ -29,14 +29,14 @@ class ProviderError extends Error {
 
 // secret verilirse sağlayıcının hata metninde geçen anahtar, kırpma ve gizlemeden önce silinir.
 const scrubKey = (detail, key) => (key ? String(detail == null ? '' : detail).split(key).join('***') : detail);
-async function postJson(url, headers, body, fetchImpl, secret) {
+async function postJson(url, headers, body, fetchImpl, secret, timeoutMs) {
     let res;
     try {
         res = await fetchImpl(url, {
             method: 'POST',
             headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(CALL_TIMEOUT_MS)
+            signal: AbortSignal.timeout(timeoutMs || CALL_TIMEOUT_MS)
         });
     } catch (err) {
         if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw new ProviderError(504, 'zaman aşımı');
@@ -209,24 +209,67 @@ async function runGemini(cfg, { system, history, userText, tools, webSearch }, f
 }
 
 // ---------------- OpenAI uyumlu (chat/completions) ----------------
+// Düşünen modeller (MiniMax M3.1/M4, DeepSeek R1, Qwen vb.) düşünceyi <think>…</think> içinde ya da ayrı alanda döndürür.
+// Kullanıcıya/sese yalnızca cevap metni gider; araç turunda asistan mesajı (düşünce alanları dahil) olduğu gibi geri gönderilir.
+const stripThink = t => String(t == null ? '' : t)
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/^[\s\S]*<\/think>/i, '') // açılışı kesilmiş düşünce bloğu
+    .replace(/<think>[\s\S]*$/i, '')   // kapanmamış düşünce bloğu
+    .trim();
+const messageText = content => (Array.isArray(content)
+    ? content.map(c => (typeof c === 'string' ? c : (c && c.type === 'text' ? c.text || '' : ''))).join('')
+    : String(content == null ? '' : content));
+
+// MiniMax bazen HTTP 200 ile hata döndürür: { base_resp: { status_code: 1008, status_msg: 'insufficient balance' } }
+function compatibleBaseRespError(resp, key) {
+    const base = resp && resp.base_resp;
+    if (!base || base.status_code == null || Number(base.status_code) === 0) return null;
+    const code = Number(base.status_code);
+    return new ProviderError(MINIMAX_ERR_STATUS[code] || (code === 1008 ? 402 : 502), scrubKey(`MiniMax ${code}: ${base.status_msg || ''}`, key));
+}
+
 async function runCompatible(cfg, { system, history, userText, tools }, fetchImpl) {
     const url = `${cfg.baseUrl}/chat/completions`;
     const headers = { Authorization: `Bearer ${cfg.apiKey}` };
+    const isMinimax = !!minimaxOrigin(cfg.baseUrl);
     const fnTools = tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
     const messages = [{ role: 'system', content: system }, ...history.map(m => ({ role: m.role, content: m.text })), { role: 'user', content: userText }];
     const usage = { input: 0, output: 0 };
     const toolsUsed = new Set();
     for (let round = 0; ; round++) {
-        const body = { model: cfg.model, messages, max_tokens: 1500 };
+        const body = { model: cfg.model, messages };
+        if (isMinimax) {
+            // MiniMax: düşünce derinliği varsayılanı "max" ve düşünce jetonları sınırdan düşer. Sesli sohbet için
+            // düşük derinlik ve geniş sınır; düşünce ayrı alanda gelsin (M3.1-Flash/M4 başka biçimi kabul etmez).
+            body.max_completion_tokens = 8000;
+            body.reasoning_effort = 'low';
+            body.reasoning_split = true;
+        } else {
+            body.max_tokens = 4000;
+        }
         if (fnTools.length) body.tools = fnTools;
-        const resp = await postJson(url, headers, body, fetchImpl);
+        const resp = await postJson(url, headers, body, fetchImpl, cfg.apiKey, isMinimax ? 60000 : CALL_TIMEOUT_MS);
+        const baseErr = compatibleBaseRespError(resp, cfg.apiKey);
+        if (baseErr) throw baseErr;
         usage.input += resp.usage?.prompt_tokens || 0;
         usage.output += resp.usage?.completion_tokens || 0;
-        const msg = resp.choices?.[0]?.message || {};
+        const choice = resp.choices?.[0] || {};
+        const msg = choice.message || {};
         const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-        const text = String(msg.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-        if (!calls.length || round >= MAX_TOOL_ROUNDS) return { text, model: resp.model || cfg.model, usage, toolsUsed };
-        messages.push({ role: 'assistant', content: msg.content || null, tool_calls: calls });
+        const text = stripThink(messageText(msg.content));
+        if (!calls.length || round >= MAX_TOOL_ROUNDS) {
+            if (!text && !calls.length) {
+                const why = choice.finish_reason === 'length'
+                    ? 'yanıt uzunluk sınırına takıldı (finish_reason=length), model yalnızca düşündü'
+                    : `boş yanıt (finish_reason=${choice.finish_reason || 'yok'}${resp.choices ? '' : ', choices alanı yok'})`;
+                throw new ProviderError(502, why);
+            }
+            return { text, model: resp.model || cfg.model, usage, toolsUsed };
+        }
+        // Asistan mesajı tam haliyle (reasoning_content / reasoning_details dahil) geçmişe eklenir.
+        const assistant = Object.assign({}, msg, { role: 'assistant', tool_calls: calls });
+        if (assistant.content == null) assistant.content = '';
+        messages.push(assistant);
         for (const c of calls) {
             const name = c.function && c.function.name;
             const tool = tools.find(t => t.name === name);
@@ -309,4 +352,4 @@ async function speakMinimax(opts, text, fetchImpl = fetch) {
     return { audio: Buffer.from(hex, 'hex'), characters: Number.isFinite(chars) ? chars : text.length };
 }
 
-module.exports = { runChat, transcribe, speak, speakMinimax, ProviderError, isNewClaude };
+module.exports = { runChat, transcribe, speak, speakMinimax, ProviderError, isNewClaude, stripThink };
