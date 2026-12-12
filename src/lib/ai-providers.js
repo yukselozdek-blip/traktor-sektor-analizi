@@ -155,13 +155,40 @@ async function runAnthropic(cfg, { system, history, userText, tools, webSearch }
 }
 
 // ---------------- Google Gemini ----------------
+// Gemini 2.5 ve sonrası "düşünen" modellerdir ve düşünce jetonları maxOutputTokens sınırına dahildir.
+// Eski 2048 sınırında model düşünürken sınırı doldurup konuşulacak metin döndürmüyordu ("boş yanıt");
+// ayrıca uzun düşünme tek çağrının 30 sn'sini aşıp zaman aşımına düşüyordu. Sesli sohbet için düşünme kısılır.
+const GEMINI_MAX_OUTPUT_TOKENS = 8192;
+const GEMINI_CALL_TIMEOUT_MS = 45000;
+function geminiThinkingConfig(model) {
+    const m = String(model || '').toLowerCase();
+    if (/gemini-2\.5-pro/.test(m)) return { thinkingBudget: 512 }; // pro'da düşünme kapatılamaz; en az 128
+    if (/gemini-2\.5-flash/.test(m)) return { thinkingBudget: 0 }; // flash ve flash-lite: düşünme kapalı, hızlı cevap
+    if (/gemini-([3-9]|\d{2,})/.test(m)) return { thinkingLevel: 'low' }; // Gemini 3+: düşünme düzeyi
+    return null; // eski ya da bilinmeyen model: varsayılan
+}
+// Model düşünme ayarını tanımazsa (400) aynı istek bir kez düşünme ayarı olmadan gönderilir.
+async function postGemini(url, headers, body, fetchImpl, secret) {
+    try {
+        return await postJson(url, headers, body, fetchImpl, secret, GEMINI_CALL_TIMEOUT_MS);
+    } catch (err) {
+        const gc = body.generationConfig;
+        if (!(err instanceof ProviderError) || err.status !== 400 || !gc || !gc.thinkingConfig || !/thinking/i.test(String(err.detail))) throw err;
+        const retry = Object.assign({}, body, { generationConfig: Object.assign({}, gc) });
+        delete retry.generationConfig.thinkingConfig;
+        return postJson(url, headers, retry, fetchImpl, secret, GEMINI_CALL_TIMEOUT_MS);
+    }
+}
 async function geminiWebSearch(cfg, query, fetchImpl, usage) {
     const url = `${DEFAULT_URLS.gemini}/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent`;
-    const resp = await postJson(url, { 'x-goog-api-key': cfg.apiKey }, {
+    const body = {
         contents: [{ role: 'user', parts: [{ text: `Search the web and give a short factual summary with source names: ${query}` }] }],
         tools: [{ google_search: {} }],
-        generationConfig: { maxOutputTokens: 1024 }
-    }, fetchImpl);
+        generationConfig: { maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS }
+    };
+    const thinking = geminiThinkingConfig(cfg.model);
+    if (thinking) body.generationConfig.thinkingConfig = thinking;
+    const resp = await postGemini(url, { 'x-goog-api-key': cfg.apiKey }, body, fetchImpl, cfg.apiKey);
     usage.input += resp.usageMetadata?.promptTokenCount || 0;
     usage.output += resp.usageMetadata?.candidatesTokenCount || 0;
     const parts = resp.candidates?.[0]?.content?.parts || [];
@@ -186,16 +213,28 @@ async function runGemini(cfg, { system, history, userText, tools, webSearch }, f
         { role: 'user', parts: [{ text: userText }] }];
     const fnDecls = allTools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters }));
     for (let round = 0; ; round++) {
-        const body = { systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: 2048 } };
-        if (fnDecls.length) body.tools = [{ functionDeclarations: fnDecls }];
-        const resp = await postJson(url, headers, body, fetchImpl);
+        const body = { systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS } };
+        const thinking = geminiThinkingConfig(cfg.model);
+        if (thinking) body.generationConfig.thinkingConfig = thinking;
+        if (fnDecls.length) {
+            body.tools = [{ functionDeclarations: fnDecls }];
+            // Son turda araç çağrısı kapatılır: model elindeki bilgiyle mutlaka konuşulacak bir cevap yazar.
+            if (round >= MAX_TOOL_ROUNDS) body.toolConfig = { functionCallingConfig: { mode: 'NONE' } };
+        }
+        const resp = await postGemini(url, headers, body, fetchImpl, cfg.apiKey);
         usage.input += resp.usageMetadata?.promptTokenCount || 0;
-        usage.output += resp.usageMetadata?.candidatesTokenCount || 0;
+        usage.output += (resp.usageMetadata?.candidatesTokenCount || 0) + (resp.usageMetadata?.thoughtsTokenCount || 0);
         const cand = resp.candidates?.[0];
         const parts = cand?.content?.parts || [];
         const calls = parts.filter(p => p.functionCall);
         const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
-        if (!calls.length || round >= MAX_TOOL_ROUNDS) return { text, model: cfg.model, usage, toolsUsed };
+        if (!calls.length || round >= MAX_TOOL_ROUNDS) {
+            if (text) return { text, model: cfg.model, usage, toolsUsed };
+            const why = (resp.promptFeedback && resp.promptFeedback.blockReason) || (cand && cand.finishReason) || 'aday yok';
+            // Güvenlik filtresi: asistan kibarca "yardımcı olamıyorum" der. Diğer boş yanıtlar sebebiyle birlikte hata olur.
+            if (/SAFETY|BLOCKLIST|PROHIBITED|SPII|RECITATION/i.test(why)) return { text: '', refused: true, model: cfg.model, usage, toolsUsed };
+            throw new ProviderError(502, `Gemini boş yanıt döndürdü (finishReason=${why})`);
+        }
         contents.push(cand.content); // düşünce imzaları dahil olduğu gibi geri gönderilir
         const responses = [];
         for (const p of calls) {
@@ -400,4 +439,4 @@ async function speakGemini(opts, text, fetchImpl = fetch) {
     return { audio, mime: 'audio/wav', characters: clean.length };
 }
 
-module.exports = { runChat, transcribe, speak, speakMinimax, speakGemini, pcmToWav, geminiStyle, ProviderError, isNewClaude, stripThink };
+module.exports = { runChat, geminiThinkingConfig, transcribe, speak, speakMinimax, speakGemini, pcmToWav, geminiStyle, ProviderError, isNewClaude, stripThink };

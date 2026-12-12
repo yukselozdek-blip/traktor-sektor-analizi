@@ -29,6 +29,7 @@ describe('MobileKit', () => {
         assert.match(kit.voiceErrorText('not-allowed', { ios: false }), /kilit simgesine/);
         assert.match(kit.voiceErrorText('insecure'), /https/);
         assert.match(kit.voiceErrorText('autoplay'), /hoparlöre dokunun/);
+        assert.match(kit.voiceErrorText('autoplay-call'), /ortadaki düğmeye dokunun/);
         assert.ok(kit.voiceErrorText('bilinmeyen').length > 10);
     });
 

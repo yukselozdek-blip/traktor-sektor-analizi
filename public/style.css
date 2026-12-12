@@ -14600,3 +14600,118 @@ body.is-brand-banner .be-kpi-grid {
 @media (prefers-reduced-motion: reduce) {
     .bh-mc-voice[data-phase="listening"] { animation: none; }
 }
+
+/* ============================================
+   SESLİ GÖRÜŞME (telefon) — ortada tek konuşma küresi
+   JS yalnızca telefonda ve mikrofon varken .is-call ekler; masaüstü paneli ve sayfası değişmez.
+   ============================================ */
+.voice-call { display: none; }
+.voice-dock.is-call, .voice-page.is-call {
+    background: radial-gradient(120% 70% at 50% 0%, #13284d 0%, #0a1426 45%, #050a14 100%);
+    color: #e2e8f0;
+}
+.is-call > :not(.voice-call) { display: none !important; }
+.is-call > .voice-call {
+    display: flex; flex-direction: column; align-items: center; flex: 1 1 auto; min-height: 0;
+    padding: 18px 22px 22px; text-align: center;
+}
+.voice-call__top { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.voice-call__name { font-size: 18px; font-weight: 700; letter-spacing: .2px; color: #f8fafc; }
+.voice-call__sub { font-size: 13px; color: rgba(226, 232, 240, .62); }
+.voice-call__stage {
+    flex: 1 1 auto; min-height: 0; width: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px;
+}
+.voice-call__status { margin: 0; min-height: 24px; font-size: 17px; font-weight: 600; color: #f1f5f9; }
+.voice-call__status.is-alert { font-size: 15px; font-weight: 500; color: #fbbf24; max-width: 32ch; line-height: 1.45; }
+.voice-call__caption {
+    margin: 0 0 18px; width: 100%; max-width: 36ch; max-height: 26vh; overflow-y: auto;
+    font-size: 16px; line-height: 1.55; color: rgba(226, 232, 240, .8); white-space: pre-line;
+    -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent);
+    mask-image: linear-gradient(to bottom, #000 82%, transparent);
+}
+.voice-call__caption:empty { display: none; }
+.voice-call__caption[data-who="user"] { color: rgba(226, 232, 240, .62); font-style: italic; }
+.voice-call__caption[data-who="user"]::before { content: "“"; }
+.voice-call__caption[data-who="user"]::after { content: "”"; }
+.voice-call__caption[data-who="hint"] { font-size: 14px; color: rgba(226, 232, 240, .5); }
+.voice-call__caption[data-who="error"] { color: #fbbf24; }
+.voice-call__actions { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.voice-call__end {
+    width: 62px; height: 62px; border-radius: 50%; border: none; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 24px;
+    background: #ef4444; color: #fff; box-shadow: 0 8px 22px rgba(239, 68, 68, .35);
+}
+.voice-call__end:active { transform: scale(.95); }
+.voice-call__end:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.voice-call__end-label { font-size: 12px; color: rgba(226, 232, 240, .6); }
+
+/* Küre */
+.voice-orb {
+    position: relative; width: min(58vw, 236px); aspect-ratio: 1; padding: 0; border: none; border-radius: 50%;
+    background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent;
+    --orb-a: #93c5fd; --orb-b: #2563eb; --orb-c: #172554; --orb-glow: rgba(59, 130, 246, .45);
+}
+.voice-orb:disabled { cursor: default; }
+.voice-orb:focus-visible { outline: 3px solid #93c5fd; outline-offset: 8px; }
+.voice-orb__core {
+    position: absolute; inset: 0; border-radius: 50%; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 32% 28%, var(--orb-a) 0%, var(--orb-b) 46%, var(--orb-c) 100%);
+    box-shadow: 0 0 60px var(--orb-glow), inset 0 -18px 40px rgba(0, 0, 0, .35), inset 0 10px 30px rgba(255, 255, 255, .18);
+    transition: background .5s ease, box-shadow .5s ease, transform .35s ease;
+    animation: voiceOrbBreathe 4.2s ease-in-out infinite;
+}
+.voice-orb:active .voice-orb__core { transform: scale(.96); }
+.voice-orb__icon { font-size: 44px; color: rgba(255, 255, 255, .92); text-shadow: 0 2px 12px rgba(0, 0, 0, .3); }
+.voice-orb__ring {
+    position: absolute; inset: 0; border-radius: 50%;
+    border: 2px solid var(--orb-glow); opacity: 0; pointer-events: none;
+}
+.voice-orb__wave, .voice-orb__dots { display: none; align-items: center; justify-content: center; gap: 7px; height: 38%; }
+.voice-orb__wave span { width: 8px; height: 100%; border-radius: 6px; background: rgba(255, 255, 255, .92); transform-origin: center; animation: voiceOrbWave 1s ease-in-out infinite; }
+.voice-orb__wave span:nth-child(2) { animation-delay: -.8s; }
+.voice-orb__wave span:nth-child(3) { animation-delay: -.45s; }
+.voice-orb__wave span:nth-child(4) { animation-delay: -.65s; }
+.voice-orb__wave span:nth-child(5) { animation-delay: -.25s; }
+.voice-orb__dots span { width: 12px; height: 12px; border-radius: 50%; background: rgba(255, 255, 255, .9); animation: voiceOrbDot 1.2s ease-in-out infinite; }
+.voice-orb__dots span:nth-child(2) { animation-delay: .18s; }
+.voice-orb__dots span:nth-child(3) { animation-delay: .36s; }
+
+/* Dinliyor: yeşil-turkuaz, dışa yayılan halkalar, ses dalgası */
+.is-call[data-phase="listening"] .voice-orb { --orb-a: #6ee7b7; --orb-b: #0d9488; --orb-c: #042f2e; --orb-glow: rgba(20, 184, 166, .55); }
+.is-call[data-phase="listening"] .voice-orb__ring { animation: voiceOrbRipple 2.1s ease-out infinite; }
+.is-call[data-phase="listening"] .voice-orb__ring--2 { animation-delay: .7s; }
+.is-call[data-phase="listening"] .voice-orb__ring--3 { animation-delay: 1.4s; }
+.is-call[data-phase="listening"] .voice-orb__icon { display: none; }
+.is-call[data-phase="listening"] .voice-orb__wave { display: flex; }
+.is-call[data-phase="listening"] .voice-orb__wave span { animation-duration: .8s; }
+/* Düşünüyor: mor, dönen ışık, üç nokta */
+.is-call[data-phase="thinking"] .voice-orb { --orb-a: #c4b5fd; --orb-b: #7c3aed; --orb-c: #2e1065; --orb-glow: rgba(139, 92, 246, .5); }
+.is-call[data-phase="thinking"] .voice-orb__core::before {
+    content: ""; position: absolute; inset: -20%;
+    background: conic-gradient(from 0deg, transparent 0 60%, rgba(255, 255, 255, .35) 75%, transparent 90%);
+    animation: voiceOrbSpin 1.6s linear infinite;
+}
+.is-call[data-phase="thinking"] .voice-orb__icon { display: none; }
+.is-call[data-phase="thinking"] .voice-orb__dots { display: flex; position: relative; }
+/* Konuşuyor: mavi, nabız gibi atan halka, ses dalgası */
+.is-call[data-phase="speaking"] .voice-orb { --orb-a: #a5f3fc; --orb-b: #0284c7; --orb-c: #082f49; --orb-glow: rgba(14, 165, 233, .55); }
+.is-call[data-phase="speaking"] .voice-orb__core { animation: voiceOrbTalk 1.1s ease-in-out infinite; }
+.is-call[data-phase="speaking"] .voice-orb__ring { animation: voiceOrbRipple 1.6s ease-out infinite; }
+.is-call[data-phase="speaking"] .voice-orb__ring--2 { animation-delay: .8s; }
+.is-call[data-phase="speaking"] .voice-orb__icon { display: none; }
+.is-call[data-phase="speaking"] .voice-orb__wave { display: flex; }
+
+@keyframes voiceOrbBreathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
+@keyframes voiceOrbTalk { 0%, 100% { transform: scale(1); } 30% { transform: scale(1.06); } 60% { transform: scale(.985); } }
+@keyframes voiceOrbRipple { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.65); opacity: 0; } }
+@keyframes voiceOrbWave { 0%, 100% { transform: scaleY(.25); } 50% { transform: scaleY(1); } }
+@keyframes voiceOrbDot { 0%, 80%, 100% { transform: scale(.55); opacity: .45; } 40% { transform: scale(1); opacity: 1; } }
+@keyframes voiceOrbSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .voice-orb__core, .voice-orb__ring, .voice-orb__wave span, .voice-orb__dots span,
+    .is-call[data-phase] .voice-orb__core, .is-call[data-phase] .voice-orb__ring,
+    .is-call[data-phase="thinking"] .voice-orb__core::before { animation: none !important; }
+    .is-call[data-phase="listening"] .voice-orb__ring { opacity: .5; transform: scale(1.12); }
+}

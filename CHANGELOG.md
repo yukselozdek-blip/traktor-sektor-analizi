@@ -2,6 +2,14 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 12 Aralık 2026 — Telefonda sesli görüşme ekranı ve Gemini cevap hatası
+- "Asistan şu an yanıt veremiyor" düzeltmesi (Google Gemini): Gemini 2.5 ve sonrası düşünen modeller; düşünce jetonları `maxOutputTokens` sınırına dahil. 2048 sınırında model düşünürken sınırı doldurup konuşulacak metin döndürmüyor, ya da uzun düşünme tek çağrının 30 sn'sini aşıyordu. Artık düşünme kısılıyor (2.5 Pro: 512 jeton, 2.5 Flash/Flash-Lite: kapalı, Gemini 3 ve sonrası: `thinkingLevel: low`), sınır 8192, Gemini çağrısı 45 sn bekliyor. Model düşünme ayarını tanımazsa istek bir kez ayarsız tekrarlanır.
+- Gemini araç turları bitince son turda araç çağrısı kapatılır (`functionCallingConfig: NONE`), model elindeki bilgiyle mutlaka cevap yazar. Boş yanıtta sebep (`finishReason`) yönetici bilgisinde görünür; güvenlik filtresi "yardımcı olamıyorum" cevabına döner. Düşünce jetonları kullanım sayacına eklenir.
+- Telefonda sesli sohbet "görüşme" görünümünde açılır: ortada tek konuşma küresi, yazı alanı ve mesaj listesi yok. Küre dinlerken yeşil halkalar ve ses dalgası, düşünürken mor dönen ışık, konuşurken mavi nabız gösterir. Altında durum ve son söylenen ya da duyulan cümle, en altta kırmızı "Bitir" düğmesi.
+- Görüşmede cevap her zaman sesli okunur ve okuma bitince kendiliğinden yeniden dinlenir; konuşurken küreye dokunmak sözünü kesip dinlemeye geçer. Kendiliğinden başlayan dinlemede sessizlik uyarı değil "Konuşmak için dokunun" olur. Ekran görüşme boyunca kararmaz (Wake Lock), dinleme başlarken telefon kısa titrer (Android).
+- Mikrofon kullanılamayan tarayıcıda ya da paket kilidinde eski düzen (yazı alanı, "Paketleri gör") gösterilir. Masaüstü paneli ve sayfası değişmedi. Sesli soru isteği 100 sn bekler.
+- Testler: `tests/gemini-chat.test.js` (düşünme ayarı, çıktı sınırı, son tur, boş yanıt, güvenlik filtresi, ayarsız tekrar, anahtarın sızmaması).
+
 ### 12 Aralık 2026 — Telefonda sesli sohbet, özet ekranı ve ana ekrana ekleme
 - Telefon genişliğinde (767px ve altı) alttaki sekme çubuğu: Özet, Konuş (tek dokunuşta dinlemeye başlar), Menü (kenar çubuğunu açar). Üst çubuk her sayfada gizli olduğu için telefonda menüye ve mikrofona ulaşılamıyordu.
 - Sesli sohbet telefonda tam ekran açılır: büyük mikrofon, sohbet geçmişi, "Okumayı durdur" düğmesi, yazarak sorma alanı. Geçmiş sekme kapanana kadar `sessionStorage`da kalır, çıkışta silinir.
