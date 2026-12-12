@@ -4,6 +4,7 @@
 // Asistan satış verisine baktığında sunucu, sonucun yanında bir görsel tarifi gönderir
 // (src/lib/sales-query.js salesVisual; rapor şablonuna göre). Bu dosya onu görüşmenin üstünde tam ekran çizer:
 // sıralama -> çubuk grafik, aylar/yıllar -> çizgi grafik, iller -> il haritası, istenirse tablo, tek rakam -> büyük sayı.
+// Birden çok görünüm (grafik, tablo, harita) varsa üstte sekmeler çıkar; sola/sağa kaydırınca değişir.
 // Görüşme altta sürer: üst çubukta küçük küre ve durum yazısı görünür. Kapatma: Kapat düğmesi, aşağı kaydırma, Esc
 // ya da asistanın hide_visual aracı. Yeni sonuç gelince ekran yenilenir.
 // Tarayıcıda window.VoiceVisual, testlerde require('../public/voice-visual.js') ile kullanılır.
@@ -19,6 +20,7 @@
     const MAP_W = 900;
     const MAP_H = 420;
     const KINDS = ['bar', 'line', 'table', 'map', 'stat'];
+    const VIEW_LABEL = { bar: 'Grafik', line: 'Grafik', table: 'Tablo', map: 'Harita', stat: 'Özet' };
 
     // ---- saf yardımcılar ----
     const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -132,15 +134,31 @@
     }
 
     // Gelen tarif doğrulanır; bilinmeyen tür ya da boş veri gösterilmez.
+    const cleanItems = list => (Array.isArray(list) ? list : []).slice(0, 100).map(it => ({
+        label: String((it && it.label) || '').slice(0, 80),
+        value: it && it.value != null && Number.isFinite(Number(it.value)) ? Number(it.value) : null,
+        share: it && it.share != null && Number.isFinite(Number(it.share)) ? Number(it.share) : null
+    })).filter(it => it.label);
     function normalizeSpec(spec) {
         if (!spec || typeof spec !== 'object' || !KINDS.includes(spec.kind)) return null;
-        const items = (Array.isArray(spec.items) ? spec.items : []).slice(0, 100).map(it => ({
-            label: String((it && it.label) || '').slice(0, 80),
-            value: it && it.value != null && Number.isFinite(Number(it.value)) ? Number(it.value) : null,
-            share: it && it.share != null && Number.isFinite(Number(it.share)) ? Number(it.share) : null
-        })).filter(it => it.label);
-        if (spec.kind !== 'stat' && !items.length) return null;
-        return Object.assign({}, spec, { items });
+        const items = cleanItems(spec.items);
+        const map = spec.map && typeof spec.map === 'object' ? { ranked: !!spec.map.ranked, items: cleanItems(spec.map.items) } : null;
+        // Haritanın verisi: ayrı harita bilgisi ya da (eski biçim) sıralamanın kendisi.
+        const mapData = map && map.items.length ? map : (spec.kind === 'map' && items.length ? { ranked: !!spec.ranked, items } : null);
+        let views = (Array.isArray(spec.views) ? spec.views : [spec.kind]).filter(v => KINDS.includes(v));
+        views = [...new Set([spec.kind].concat(views))].filter(v => {
+            if (v === 'map') return !!mapData;
+            if (v === 'stat') return true;
+            return items.length > 0;
+        });
+        if (!views.length) return null;
+        return Object.assign({}, spec, { kind: views[0], views, items, map: mapData });
+    }
+
+    // Sekmeler: aynı rakamların grafik, tablo ve harita görünümleri.
+    function tabsHtml(spec, active) {
+        if (!spec.views || spec.views.length < 2) return '';
+        return `<div class="vv-tabs" role="tablist">${spec.views.map(v => `<button type="button" role="tab" class="vv-tab${v === active ? ' is-active' : ''}" data-view="${esc(v)}" aria-selected="${v === active}">${esc(VIEW_LABEL[v] || v)}</button>`).join('')}</div>`;
     }
 
     // ---- kart (tarayıcı) ----
@@ -219,7 +237,7 @@
             canvas.setAttribute('role', 'img');
             canvas.setAttribute('aria-label', rows.map(r => `${r.label}: ${fmtInt(r.value)}`).join(', '));
             box.appendChild(canvas);
-            body.appendChild(box);
+            content.appendChild(box);
             const text = '#e2e8f0';
             const grid = 'rgba(148, 163, 184, .16)';
             const plugins = win.ChartDataLabels && !isLine ? [win.ChartDataLabels] : [];
@@ -266,42 +284,82 @@
             return true;
         }
 
+        // Harita: il kırılımında iller koyuluğa göre; il süzgecinde seçilen il vurgulanır ve altında sıralamanın ilk 5'i.
         function drawMap(spec, my) {
+            const m = spec.map || { ranked: false, items: [] };
             const box = doc.createElement('div');
             box.className = 'vv-map-box is-loading';
-            body.appendChild(box);
-            const list = spec.ranked ? tableHtml(Object.assign({}, spec, { items: spec.items.slice(0, 5) }), 5) : '';
+            content.appendChild(box);
+            const listSrc = m.ranked ? Object.assign({}, spec, { group_title: 'İllere göre', items: m.items.slice(0, 5) })
+                : (spec.items.length ? Object.assign({}, spec, { items: spec.items.slice(0, 5) }) : null);
+            const list = listSrc ? tableHtml(listSrc, 5) : '';
             loadGeo().then(p => {
                 if (my !== gen) return;
                 box.classList.remove('is-loading');
-                box.innerHTML = mapSvg(p, spec);
+                box.innerHTML = mapSvg(p, { ranked: m.ranked, items: m.items, title: spec.title });
                 if (list) box.insertAdjacentHTML('afterend', list);
             }).catch(() => {
                 if (my !== gen) return;
                 box.remove();
-                body.insertAdjacentHTML('beforeend', tableHtml(spec, 10));
+                content.insertAdjacentHTML('beforeend', tableHtml(m.ranked ? Object.assign({}, spec, { items: m.items }) : spec, 10));
             });
         }
+
+        let current = null; // gösterilen tarif
+        let view = null;    // açık görünüm
+        let content = body;
+
+        // Görünümü çizer (başlık aynı kalır, sekme ve içerik değişir).
+        function render(v) {
+            const spec = current;
+            if (!spec) return;
+            const my = ++gen;
+            view = spec.views.includes(v) ? v : spec.views[0];
+            destroyChart();
+            const vs = Object.assign({}, spec, { kind: view });
+            body.innerHTML = headerHtml(vs) + tabsHtml(spec, view) + '<div class="vv-view"></div>';
+            content = body.querySelector('.vv-view');
+            if (view === 'bar' || view === 'line') {
+                if (!drawChart(vs)) content.insertAdjacentHTML('beforeend', tableHtml(spec, 20));
+            } else if (view === 'map') {
+                drawMap(spec, my);
+            } else if (view === 'table') {
+                content.insertAdjacentHTML('beforeend', tableHtml(spec, 30));
+            } else if (view === 'stat') {
+                content.insertAdjacentHTML('beforeend', statHtml(spec));
+            }
+            el.dataset.kind = view;
+            el.querySelector('.vv-scroll').scrollTop = 0;
+            return my;
+        }
+        body.addEventListener('click', e => {
+            const b = e.target.closest('.vv-tab');
+            if (b && b.dataset.view !== view) render(b.dataset.view);
+        });
+        // Sola/sağa kaydırınca sonraki/önceki görünüm (dikey kaydırma içeriği kaydırır).
+        let sx = null, sy = null;
+        const scroller = el.querySelector('.vv-scroll');
+        scroller.addEventListener('touchstart', e => { const t = e.touches[0]; sx = t.clientX; sy = t.clientY; }, { passive: true });
+        scroller.addEventListener('touchend', e => {
+            if (sx == null || !current || current.views.length < 2) { sx = null; return; }
+            const t = e.changedTouches[0];
+            const dx = t.clientX - sx, dy2 = t.clientY - sy;
+            sx = null;
+            if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy2) * 1.5) return;
+            const i = current.views.indexOf(view);
+            const next = current.views[(i + (dx < 0 ? 1 : -1) + current.views.length) % current.views.length];
+            render(next);
+        });
 
         function show(rawSpec) {
             const spec = normalizeSpec(rawSpec);
             if (!spec) return false;
-            const my = ++gen;
-            destroyChart();
-            body.innerHTML = headerHtml(spec);
-            if (spec.kind === 'bar' || spec.kind === 'line') {
-                if (!drawChart(spec)) body.insertAdjacentHTML('beforeend', tableHtml(spec, 20));
-            } else if (spec.kind === 'map') {
-                drawMap(spec, my);
-            } else if (spec.kind === 'table') {
-                body.insertAdjacentHTML('beforeend', tableHtml(spec, 30));
-            } else if (spec.kind === 'stat') {
-                body.insertAdjacentHTML('beforeend', statHtml(spec));
-            }
-            el.querySelector('.vv-scroll').scrollTop = 0;
-            el.dataset.kind = spec.kind;
-            if (el.hidden) {
-                el.hidden = false;
+            current = spec;
+            // Önce görünür olur, sonra çizilir: gizli kutuda grafik sıfır boyutlu kalmasın.
+            const wasHidden = el.hidden;
+            el.hidden = false;
+            const my = render(spec.views[0]);
+            if (wasHidden || !el.classList.contains('is-open')) {
                 // bir sonraki karede açılır: kayarak gelsin
                 (win.requestAnimationFrame || (f => setTimeout(f, 16)))(() => { if (my === gen) el.classList.add('is-open'); });
             }
@@ -314,7 +372,7 @@
             if (el.hidden) return false;
             gen++;
             el.classList.remove('is-open');
-            const done = () => { if (!el.classList.contains('is-open')) { el.hidden = true; destroyChart(); body.innerHTML = ''; } };
+            const done = () => { if (!el.classList.contains('is-open')) { el.hidden = true; destroyChart(); body.innerHTML = ''; current = null; } };
             setTimeout(done, 260);
             if (o.onChange) o.onChange(false, by || 'system');
             return true;
@@ -333,8 +391,8 @@
             el.remove();
         }
 
-        return { show, close, destroy, setStatus, get open() { return !el.hidden; }, element: el };
+        return { show, close, destroy, setStatus, showView: v => (current ? (render(v), view) : null), get view() { return view; }, get open() { return !el.hidden; }, element: el };
     }
 
-    return { provinceKey, projectProvinces, mapSvg, headerHtml, statHtml, tableHtml, normalizeSpec, createCard, GEO_URL, MAP_W, MAP_H };
+    return { provinceKey, projectProvinces, mapSvg, headerHtml, statHtml, tableHtml, tabsHtml, normalizeSpec, createCard, GEO_URL, MAP_W, MAP_H };
 });

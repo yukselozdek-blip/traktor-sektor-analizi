@@ -2,6 +2,14 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 12 Aralık 2026 — Sesli görüşmede görsel çıkmama düzeltmesi, sekmeli görünüm
+- Sorun: satış sıralaması sorulunca model çoğu zaman genel veri aracını (`query_app_data`) çağırıyordu; bu araç görsel üretmediği için sesli cevap geliyor, ekranda tablo, grafik ya da harita açılmıyordu. Eski (yazılı) sesli yol da hiç görsel göndermiyordu.
+- Genel veri aracının tarifi daraltıldı: yalnız fiyat, ciro, teknik özellik, bayi gibi konular; satış adedi, sıralama, pazar payı ve iller için `query_sales` kullanılır. Canlı görüşme talimatına da yazıldı.
+- Model yine genel aracı seçse bile sunucu soruyu okur, satış sorusuysa (ör. "Konya ili marka sıralaması") aynı süzgeçle satış sorgusunu çalıştırıp görseli kendisi ekler. `/api/voice/ask` cevabı da artık `visual` taşır.
+- Bir istekte birden çok görsel: `views` (grafik, tablo, harita) sorudaki sırayla gelir; ekranda üstte sekmeler, sağa-sola kaydırınca sıradaki görünüm. Tek il için harita Türkiye haritasında o ili vurgular, altında ilk 5 marka; ilçe verisi olmadığı için ilçe dağılımı gösterilmez.
+- `hide_visual` aracına isteğe bağlı `reason` parametresi eklendi (boş şema reddedilebiliyordu).
+- Tarayıcı konsoluna `[görsel]` satırları yazılır: her araç çağrısı, cevapta görsel olup olmadığı, ekranın açılıp açılmadığı ve hata varsa nedeni.
+
 ### 12 Aralık 2026 — Sesli görüşmede tam ekran tablo, grafik ve il haritası
 - Asistan satış verisine baktığında, istenen bilgi görüşmenin üstünde tam ekran açılır: sıralama çubuk grafik, aylar/yıllar çizgi grafik, iller Türkiye il haritası (koyuluk satışa göre, ilk 5 il listesiyle), istenince tablo, tek rakam büyük sayı. Başlıkta konu, dönem, toplam, pazar payı ve geçen yıla göre değişim. Görüşme altta sürer; üst çubukta küçük küre ve "Dinliyorum / Konuşuyorum" yazısı görünür.
 - Rapor şablonları (uygulamanın rapor sayfalarına göre): pazar payı, en çok satan modeller, il haritası, aylık gidişat (son 12 ay), yıllık gidişat, beygir grupları, marka karşılaştırma, bölgeler, çekiş, geçen yılla karşılaştırma, tablo. Model soruya uyan şablonu seçer; şablon kırılımı ve varsayılan satır sayısını belirler, ekranda yalnız sorulan kadar satır çıkar.

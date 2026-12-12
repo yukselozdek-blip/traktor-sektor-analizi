@@ -12779,6 +12779,8 @@ async function voiceAsk(question) {
         // Cevap sunucu sesiyle okunacaksa sunucu ilk cümlenin sesini cevapla birlikte hazırlamaya başlar.
         const willSpeak = voiceState.cfg?.tts === 'server' && (voiceState.speakOn || voiceState.call) && voiceUiVisible();
         const r = await API.request('POST', '/api/voice/ask', { text: q, lang: voiceLang(), speak: !!willSpeak }, { timeoutMs: 100000 });
+        if (r && r.visual) voiceVisualShow(r.visual, 'ask');
+        else if (r) voiceVisualLog('cevapta görsel yok', 'ask');
         if (r && r.answer) {
             answer = { role: 'bot', text: r.answer, speech: typeof r.speech === 'string' ? r.speech : '', speech_parts: Array.isArray(r.speech_parts) ? r.speech_parts : null, answer_id: r.answer_id, used: r.used, error: r.ok === false };
             voiceState.messages.push(answer);
@@ -12999,10 +13001,15 @@ function voiceLiveFillers(lang) {
 // ---- Görüşmede tam ekran görsel ----
 // query_sales sonucuyla gelen görsel tarifi görüşmenin üstünde tam ekran açılır; görüşme altta sürer.
 // Kullanıcı (Kapat, aşağı kaydırma, Esc) ya da asistan (hide_visual) kapatır.
+// Tarayıcı konsolunda görülen kayıt: görsel neden açılmadıysa buradan anlaşılır.
+function voiceVisualLog(msg, data) {
+    try { console.info(`[görsel] ${msg}`, data === undefined ? '' : data); } catch (_) { /* yok say */ }
+}
 function voiceVisual() {
     const root = voiceEl('Root');
     const host = root && root.querySelector('.voice-call');
-    if (!host || !window.VoiceVisual) return null;
+    if (!window.VoiceVisual) { voiceVisualLog('voice-visual.js yüklenmemiş'); return null; }
+    if (!host) { voiceVisualLog('görüşme ekranı bulunamadı', voiceState.ui); return null; }
     const v = voiceState.visual;
     if (v && v.element.isConnected && host.contains(v.element)) return v;
     if (v) { try { v.destroy(); } catch (_) { /* yok say */ } }
@@ -13012,10 +13019,18 @@ function voiceVisual() {
     voiceVisualStatus();
     return voiceState.visual;
 }
-function voiceVisualShow(spec) {
-    if (!spec || !voiceState.live) return false;
-    const v = voiceVisual();
-    return !!(v && v.show(spec));
+function voiceVisualShow(spec, from) {
+    if (!spec) return false;
+    if (!voiceState.live && !voiceState.call) { voiceVisualLog('görüşme ekranı açık değil, gösterilmedi', from); return false; }
+    try {
+        const v = voiceVisual();
+        const ok = !!(v && v.show(spec));
+        voiceVisualLog(ok ? 'açıldı' : 'açılamadı (tarif geçersiz)', { from, kind: spec.kind, template: spec.template, rows: Array.isArray(spec.items) ? spec.items.length : 0 });
+        return ok;
+    } catch (err) {
+        voiceVisualLog('çizim hatası', err && err.message);
+        return false;
+    }
 }
 function voiceVisualClose(by) {
     const v = voiceState.visual;
@@ -13042,11 +13057,15 @@ function voiceLiveStart() {
             handle ? { lang, model_index: idx, resume_handle: handle } : { lang, model_index: idx }, { timeoutMs: 20000 }),
         runTool: async (name, args) => {
             // Görseli kapatmak tarayıcıda olur; sunucuya gitmez.
-            if (name === 'hide_visual') return voiceVisualClose('assistant') ? 'Görsel kapatıldı.' : 'Ekranda açık görsel yoktu.';
-            const r = await API.request('POST', '/api/voice/live/tool', { name, args, lang }, { timeoutMs: 60000 });
-            if (voiceState.live === session && r && r.visual) {
-                try { voiceVisualShow(r.visual); } catch (_) { /* görsel çizilemezse konuşma sürer */ }
+            voiceVisualLog(`araç çağrıldı: ${name}`, args);
+            if (name === 'hide_visual') {
+                const closed = voiceVisualClose('assistant');
+                voiceVisualLog(closed ? 'asistan kapattı' : 'kapatılacak görsel yoktu');
+                return closed ? 'Görsel kapatıldı.' : 'Ekranda açık görsel yoktu.';
             }
+            const r = await API.request('POST', '/api/voice/live/tool', { name, args, lang }, { timeoutMs: 60000 });
+            voiceVisualLog(r && r.visual ? `sonuçta görsel var: ${r.visual.kind}` : 'sonuçta görsel yok', name);
+            if (voiceState.live === session && r && r.visual) voiceVisualShow(r.visual, name);
             return (r && r.result) || '';
         },
         isQuickTool: name => name === 'hide_visual',

@@ -69,11 +69,11 @@ describe('Görsel: sonucun tarifi', () => {
         assert.equal(sq.salesVisual(result(), 'table').kind, 'table');
     });
 
-    it('geçen yılla karşılaştırma iki çubuk; tek toplam yalnız şablon istenince gösterilir', () => {
+    it('geçen yılla karşılaştırma iki çubuk; tek toplam büyük rakam olarak gösterilir', () => {
         const yoy = sq.salesVisual(result({ group: 'none', rows: [] }), 'year_over_year');
         assert.equal(yoy.kind, 'bar');
         assert.deepEqual(yoy.items.map(i => i.value), [10000, 12345]);
-        assert.equal(sq.salesVisual(result({ group: 'none', rows: [] }), 'auto'), null, 'kendiliğinden tek rakam için ekran açılmaz');
+        assert.equal(sq.salesVisual(result({ group: 'none', rows: [] }), 'auto').kind, 'stat');
         assert.equal(sq.salesVisual(result({ group: 'none', rows: [] }), 'market_share').kind, 'stat');
         assert.equal(sq.salesVisual(result({ group: 'none', rows: [], provinces: ['Konya'] }), 'auto').kind, 'map', 'il süzgecinde il vurgulanır');
     });
@@ -83,6 +83,54 @@ describe('Görsel: sonucun tarifi', () => {
         assert.equal(sq.salesVisual({ ok: true, empty: true, data: { total: 0 } }, 'market_share'), null);
         assert.equal(sq.salesVisual({ ok: true, clarify: true, text: 'Kaç beygir?' }, 'auto'), null);
         assert.equal(sq.salesVisual(null, 'auto'), null);
+    });
+});
+
+describe('Görsel: Konya marka sıralaması tablo, grafik ve harita', () => {
+    const konya = () => result({ provinces: ['Konya'], limit: 5, share_of_market: false });
+
+    it('istenen sırayla tablo, grafik, harita; harita Konya\'yı Türkiye haritasında vurgular', () => {
+        const v = sq.salesVisual(konya(), 'auto', ['table', 'chart', 'map']);
+        assert.deepEqual(v.views, ['table', 'bar', 'map']);
+        assert.equal(v.kind, 'table');
+        assert.deepEqual(v.items.map(i => i.label), ['NEW HOLLAND', 'MASSEY FERGUSON', 'TÜMOSAN', 'ERKUNT']);
+        assert.deepEqual(v.map, { ranked: false, items: [{ label: 'Konya', value: 12345, share: null }] });
+    });
+
+    it('görünüm istenmediyse grafik önce gelir, tablo ve harita kaydırınca açılır', () => {
+        assert.deepEqual(sq.salesVisual(konya(), 'auto').views, ['bar', 'table', 'map']);
+        assert.deepEqual(sq.salesVisual(konya(), 'market_share', ['map']).views, ['map', 'bar', 'table']);
+        assert.deepEqual(sq.salesVisual(result(), 'auto').views, ['bar', 'table'], 'il süzgeci yoksa harita yok');
+    });
+
+    it('il kırılımında harita bütün illeri, grafik ve tablo ilk 10 ili gösterir', () => {
+        const rows = Array.from({ length: 20 }, (_, i) => ({ label: `İL${i}`, units: 100 - i }));
+        const v = sq.salesVisual(result({ group: 'province', rows }), 'province_map');
+        assert.deepEqual(v.views, ['map', 'bar', 'table']);
+        assert.equal(v.map.items.length, 20);
+        assert.equal(v.items.length, 10);
+    });
+
+    it('sorudaki görünümler söylendiği sırayla bulunur', () => {
+        assert.deepEqual(sq.viewsFromQuestion('Konya marka sıralamasını tablo ve grafik olarak, haritada da göster'), ['table', 'chart', 'map']);
+        assert.deepEqual(sq.viewsFromQuestion('haritada göster'), ['map']);
+        assert.deepEqual(sq.viewsFromQuestion('kaç adet satıldı'), []);
+    });
+
+    it('tarayıcıda: sekmeler oluşur, harita verisi korunur, harita verisi yoksa harita sekmesi çıkmaz', () => {
+        const spec = VV.normalizeSpec(sq.salesVisual(konya(), 'auto', ['table', 'chart', 'map']));
+        assert.deepEqual(spec.views, ['table', 'bar', 'map']);
+        assert.equal(spec.map.items[0].label, 'Konya');
+        const tabs = VV.tabsHtml(spec, 'table');
+        assert.equal((tabs.match(/role="tab"/g) || []).length, 3);
+        assert.match(tabs, /Tablo/);
+        assert.match(tabs, /Grafik/);
+        assert.match(tabs, /Harita/);
+        const noMap = VV.normalizeSpec({ kind: 'bar', views: ['bar', 'map'], items: [{ label: 'A', value: 1 }] });
+        assert.deepEqual(noMap.views, ['bar']);
+        assert.equal(VV.tabsHtml(noMap, 'bar'), '');
+        const legacy = VV.normalizeSpec({ kind: 'map', ranked: true, items: [{ label: 'KONYA', value: 5 }] });
+        assert.deepEqual(legacy.map, { ranked: true, items: [{ label: 'KONYA', value: 5, share: null }] });
     });
 });
 
@@ -108,7 +156,13 @@ describe('Görsel: canlı görüşme rotası', () => {
         aiSettingsStore: { getRuntime: async () => runtime, getAdminView: async () => ({}), validatePatch: () => ({ patch: {} }), save: async () => [] },
         createLiveToken: async () => ({ token: 'auth_tokens/t1', expiresAt: 'x' }),
         salesQuery: { run: async args => { seen.push(args); return Object.assign(result(), { text: 'Markalara göre ilk 3.' }); } },
-        runChat: async () => ({ text: '', model: 'm', usage: {}, toolsUsed: new Set() }),
+        questionHelpers: { detectBrands: t => (/new holland/i.test(t) ? ['NEW HOLLAND'] : []), detectCity: t => (/konya/i.test(t) ? 'KONYA' : null) },
+        runChat: async (cfg, p) => {
+            // Model satış sorusunu genel veri aracına soruyor (görsel yine açılmalı).
+            const t = p.tools.find(x => x.name === 'query_app_data');
+            await t.run({ question: '2025 yılında en çok satan markalar' });
+            return { text: 'New Holland önde.', model: 'm', usage: { input: 1, output: 1 }, toolsUsed: new Set(['query_app_data']) };
+        },
         env: {}
     });
     const call = async (key, req) => {
@@ -131,10 +185,29 @@ describe('Görsel: canlı görüşme rotası', () => {
         assert.equal(none.body.visual, null);
     });
 
-    it('hide_visual parametresiz bildirilir ve sunucuda çalıştırılmaz', async () => {
+    it('model satış sorusunu query_app_data ile sorsa da görsel döner; satış dışı soruda dönmez', async () => {
+        const n = seen.length;
+        const r = await call('POST /api/voice/live/tool', { user: { id: 9 }, body: { name: 'query_app_data', args: { question: "2025'te Konya'da en çok satan markalar" } } });
+        assert.equal(r.statusCode, 200);
+        assert.equal(r.body.result, 'x');
+        assert.equal(r.body.visual.kind, 'bar');
+        assert.deepEqual(seen[n], { year: 2025, provinces: ['KONYA'], group_by: 'brand' });
+        const p = await call('POST /api/voice/live/tool', { user: { id: 9 }, body: { name: 'query_app_data', args: { question: 'TD5.110 fiyatı ne kadar?' } } });
+        assert.equal(p.body.visual, null);
+        assert.equal(seen.length, n + 1, 'fiyat sorusunda satış sorgusu çalışmaz');
+    });
+
+    it('eski sesli yöntemde (/api/voice/ask) cevapla birlikte görsel döner', async () => {
+        const r = await call('POST /api/voice/ask', { user: { id: 10 }, voiceText: '2025 yılında en çok satan markalar', voiceLang: 'tr', body: { text: '2025 yılında en çok satan markalar', lang: 'tr' } });
+        assert.equal(r.statusCode, 200, JSON.stringify(r.body));
+        assert.equal(r.body.answer, 'New Holland önde.');
+        assert.equal(r.body.visual.kind, 'bar');
+    });
+
+    it('hide_visual isteğe bağlı tek alanla bildirilir ve sunucuda çalıştırılmaz', async () => {
         const live = require('../src/lib/voice-live');
         assert.equal(live.HIDE_VISUAL_TOOL.name, 'hide_visual');
-        assert.equal(live.HIDE_VISUAL_TOOL.parameters, undefined);
+        assert.deepEqual(Object.keys(live.HIDE_VISUAL_TOOL.parameters.properties), ['reason']);
         const r = await call('POST /api/voice/live/tool', { user: { id: 9 }, body: { name: 'hide_visual', args: {} } });
         assert.equal(r.statusCode, 400, 'görseli kapatmak tarayıcıda olur');
     });
@@ -175,5 +248,21 @@ describe('Görsel: tarayıcıdaki çizim yardımcıları', () => {
         assert.match(head, /Pazar payı/);
         assert.match(head, /vv-subject/);
         assert.match(head, /%23,5 artış/);
+    });
+});
+
+describe('Görsel: sorudan satış süzgeci (genel veri aracına sorulduğunda)', () => {
+    const helpers = { detectBrands: t => (/new holland/i.test(t) ? ['NEW HOLLAND'] : []), detectCity: t => (/konya/i.test(t) ? 'KONYA' : null) };
+    it('satış sorularında süzgeç ve kırılım çıkar', () => {
+        assert.deepEqual(sq.visualArgsFromQuestion('2025 yılında en çok satan 5 marka', helpers), { year: 2025, limit: 5, group_by: 'brand' });
+        assert.deepEqual(sq.visualArgsFromQuestion('New Holland satışları aylık', helpers), { brands: ['NEW HOLLAND'], group_by: 'month' });
+        assert.deepEqual(sq.visualArgsFromQuestion('illere göre satış haritası', helpers), { group_by: 'province' });
+        assert.deepEqual(sq.visualArgsFromQuestion('90-110 beygir satışları', helpers), { hp_min: 90, hp_max: 110 });
+    });
+    it('fiyat, teknik ve sohbet sorularında null', () => {
+        assert.equal(sq.visualArgsFromQuestion('TD5.110 fiyatı ne kadar', helpers), null);
+        assert.equal(sq.visualArgsFromQuestion('motor gücü ve tork değeri', helpers), null);
+        assert.equal(sq.visualArgsFromQuestion('merhaba nasılsın', helpers), null);
+        assert.equal(sq.visualArgsFromQuestion('', helpers), null);
     });
 });

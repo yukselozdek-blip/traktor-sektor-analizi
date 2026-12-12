@@ -14828,6 +14828,14 @@ body.is-voice-call { overflow: hidden; }
 .voice-visual .vv-fact strong { font-weight: 700; color: #fff; }
 .voice-visual .vv-fact.is-up { background: rgba(34, 197, 94, .16); color: #bbf7d0; }
 .voice-visual .vv-fact.is-down { background: rgba(239, 68, 68, .16); color: #fecaca; }
+/* Görünüm sekmeleri: Grafik / Tablo / Harita (sola-sağa kaydırınca da değişir) */
+.voice-visual .vv-tabs { display: flex; gap: 6px; margin: 0 0 16px; padding: 4px; border-radius: 999px; background: rgba(148, 163, 184, .12); width: fit-content; max-width: 100%; }
+.voice-visual .vv-tab {
+    min-height: 40px; padding: 0 18px; border: none; border-radius: 999px; background: transparent;
+    color: rgba(226, 232, 240, .75); font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.voice-visual .vv-tab.is-active { background: #60a5fa; color: #0b1220; }
+.voice-visual .vv-tab:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
 .voice-visual .vv-chart { position: relative; width: 100%; }
 .voice-visual .vv-chart.is-line { height: min(60vh, 460px); }
 .voice-visual .vv-stat { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 40vh; text-align: center; }

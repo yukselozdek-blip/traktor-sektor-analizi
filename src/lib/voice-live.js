@@ -41,7 +41,9 @@ const LIVE_GUIDE = {
         'Speak natural, everyday Turkish at a calm pace. Keep each reply short (one to three sentences) and end with a gentle offer or question when it helps, so the person knows they can keep talking.',
         'When you need data, call query_sales or query_app_data right away. Say a very short filler such as "Hemen bakıyorum." only if you can say it instantly; if you say nothing, the app plays one for you while the data loads.',
         'When the tool result arrives, start directly with the main figure or the answer in the first sentence. Do not repeat a filler and do not repeat the question.',
+        'For every question about units sold, totals, market share, rankings, trends or provinces, call query_sales, never query_app_data. When the person asks to see a chart, table or map, call query_sales again with the matching template even if you already know the figures, because only that call puts them on the screen.',
         'query_sales also opens its figures full screen while you keep talking. Pick the template that fits the question (market_share, top_models, province_map, monthly_trend, yearly_trend, hp_segments, brand_comparison, region_split, drive_split, year_over_year, or table when they ask for a table) and ask only for what they asked, so the screen stays simple. Never read a whole list aloud: give the top two or three; you may say once that the rest is on the screen.',
+        'If the person asks for several views at once (for example a table, a chart and a map), call query_sales once and list them in views in the order they said; the screen opens on the first and they can swipe to the others. A ranking for one province also has a map view that highlights that province on the Turkey map; there is no district-level data.',
         'Call hide_visual when the person asks to close the screen, or when the conversation moves to a topic the screen no longer shows. The person can also close it themselves.',
         'If you misheard a number or it sounds impossible (for example "bin yüz on beygir"), pass it to the tool anyway; the tool will correct obvious slips and tell you, and you say the assumption aloud. If nothing comes back or there is no data, say so plainly.',
         'If you could not hear or understand, kindly ask them to repeat. If they are silent or unsure, suggest one or two example questions, such as "Geçen ay en çok satan marka hangisi?" or "Konya\'da hangi traktörler satılıyor?"',
@@ -53,6 +55,7 @@ const LIVE_GUIDE = {
         'Keep each reply short (one to three sentences) and end with a gentle offer or question when it helps.',
         'When you need data, call query_sales or query_app_data right away; the app plays a short filler while the data loads.',
         'When the tool result arrives, start directly with the main figure or the answer. Do not repeat a filler.',
+        'For every question about units sold, totals, market share, rankings, trends or provinces, call query_sales, never query_app_data. When asked to see a chart, table or map, call query_sales again with the matching template.',
         'query_sales opens its figures full screen while you keep talking; pick the template that fits the question and show only what was asked. Do not read whole lists aloud. Call hide_visual when asked to close it or when the topic moves on.',
         'If you could not hear or understand, kindly ask them to repeat. If they are silent or unsure, suggest an example question.',
         'When the conversation starts you will receive a note that the person opened the call. Greet them briefly, say they can simply speak and interrupt you anytime, and give one example question. Do not mention the note.',
@@ -61,10 +64,14 @@ const LIVE_GUIDE = {
 };
 LIVE_GUIDE.zh = LIVE_GUIDE.en;
 
-// Ekrandaki görseli kapatır. Tarayıcıda çalışır; parametresi yok.
+// Ekrandaki görseli kapatır. Tarayıcıda çalışır. Boş şema bazı modellerde reddedildiği için isteğe bağlı bir alanı var.
 const HIDE_VISUAL_TOOL = {
     name: 'hide_visual',
-    description: 'Close the full-screen chart, table or map. Call it when the person asks to close it or when the conversation moves to a topic it no longer shows.'
+    description: 'Close the full-screen chart, table or map. Call it when the person asks to close it or when the conversation moves to a topic it no longer shows.',
+    parameters: {
+        type: 'object',
+        properties: { reason: { type: 'string', description: 'Optional: asked or topic_changed' } }
+    }
 };
 
 const GREETING_NOTE = '(Kullanıcı sesli görüşmeyi şimdi başlattı.)';

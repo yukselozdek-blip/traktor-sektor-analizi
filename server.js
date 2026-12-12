@@ -7036,7 +7036,7 @@ require('./src/routes/governance')(app, { pool, authMiddleware, adminOnly });
 require('./src/routes/admin-console')(app, { pool, authMiddleware, invalidatePasswordChangedCache, SAFE_EMAIL });
 require('./src/routes/org-self')(app, { pool, authMiddleware, SAFE_EMAIL, sendOrgInviteEmail });
 require('./src/routes/chatbot')(app, { authMiddleware, requireFeature, requireAiQuota, recordAiUsage, resolveAssistantQuestion, normalizeSearchText });
-require('./src/routes/voice-assistant')(app, { pool, authMiddleware, requireFeature, requireAiQuota, recordAiUsage, resolveAssistantQuestion, getLatestSalesPeriod, legacyEngineKeySet: !!MINIMAX_API_KEY });
+require('./src/routes/voice-assistant')(app, { pool, authMiddleware, requireFeature, requireAiQuota, recordAiUsage, resolveAssistantQuestion, getLatestSalesPeriod, legacyEngineKeySet: !!MINIMAX_API_KEY, questionHelpers: { detectBrands, detectCity } });
 require('./src/routes/tuik-import')(app, { pool, authMiddleware });
 
 require('./src/routes/seed-admin')(app, { pool, authMiddleware, adminOnly, errMsg });
