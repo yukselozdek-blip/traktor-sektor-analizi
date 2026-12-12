@@ -529,8 +529,9 @@ function isPhoneViewport() {
     return window.MobileKit ? window.MobileKit.isPhone(window) : window.innerWidth < 768;
 }
 
+// Telefonda (ve ana ekrana eklenmiş uygulamada) açılış sayfası sesli asistan: ortada yalnız konuşma küresi.
 function getInitialPage() {
-    if (isPhoneViewport()) return 'mobile';
+    if (isPhoneViewport()) return 'voice';
     if (activeBrandContext?.id || activeBrandContext?.slug) {
         return 'brand-hub';
     }
@@ -1040,6 +1041,8 @@ function navigateTo(page, opts = {}) {
     if (requiredKeys && requiredKeys.length > 0) {
         ensureFeatureAccess(requiredKeys, page).then(check => {
             if (!check.allowed) {
+                // Telefonda sesli asistan paketi olmayan kullanıcı açılışta özet ekranına gider.
+                if (page === 'voice' && isPhoneViewport()) { navigateTo('mobile', { history: 'replace' }); return; }
                 const pageLabel = (titles[page] && titles[page][0]) || page;
                 pageContent.innerHTML = renderPaywallOverlay(requiredKeys, pageLabel);
                 return;
@@ -12302,21 +12305,19 @@ function voiceCallMode() {
     return !!(k && k.isPhone(window));
 }
 function voiceCallMarkup(p) {
-    return `<div class="voice-call">
+    // Açılış sayfasında (voice) "Bitir" yerine uygulamanın geri kalanına götüren küçük bir düğme var.
+    const menu = p === 'voice'
+        ? `<button type="button" class="voice-call__menu" id="${p}Menu" aria-label="Özet ve menü" title="Özet ve menü"><i class="fas fa-grip" aria-hidden="true"></i></button>`
+        : '';
+    return `<div class="voice-call">${menu}
         <div class="voice-call__top">
             <span class="voice-call__name">Sesli Asistan</span>
             <span class="voice-call__sub" id="${p}CallSub">Traktör sektörü asistanınız</span>
         </div>
         <div class="voice-call__stage">
             <button type="button" class="voice-orb" id="${p}Orb" aria-label="Konuşmak için dokunun">
-                <span class="voice-orb__ring" aria-hidden="true"></span>
-                <span class="voice-orb__ring voice-orb__ring--2" aria-hidden="true"></span>
-                <span class="voice-orb__ring voice-orb__ring--3" aria-hidden="true"></span>
-                <span class="voice-orb__core" aria-hidden="true">
-                    <i class="fas fa-microphone voice-orb__icon"></i>
-                    <span class="voice-orb__wave"><span></span><span></span><span></span><span></span><span></span></span>
-                    <span class="voice-orb__dots"><span></span><span></span><span></span></span>
-                </span>
+                <span class="voice-orb__halo" aria-hidden="true"></span>
+                <span class="voice-orb__core" aria-hidden="true"><i class="fas fa-microphone voice-orb__icon"></i></span>
             </button>
             <p class="voice-call__status" id="${p}CallStatus" role="status"></p>
         </div>
@@ -12363,6 +12364,81 @@ async function voiceKeepAwake(on) {
         }
     } catch (_) { voiceState.wakeLock = null; }
 }
+// ---- Kürenin canlılığı ----
+// Küre, sesin düzeyine göre büyüyüp parlar (CSS değişkeni --lv, 0..1). Sunucu sesi Android ve masaüstünde
+// gerçek ses düzeyinden ölçülür (AnalyserNode). iPhone'da ses yolu bozulmasın diye ölçülmez; orada ve tarayıcı
+// sesinde konuşma ritminde bir dalgalanma, kelime sınırlarında ve sizin sözleriniz tanındıkça vuruş kullanılır.
+const voiceLevel = { raf: 0, cur: 0, bump: 0, ctx: null, analyser: null, data: null, wired: false };
+function voiceReducedMotion() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (_) { return false; }
+}
+function voiceAudioGraphInit() {
+    const k = voiceKit();
+    if (!voiceState.call || voiceLevel.ctx || voiceLevel.wired || (k && k.isIOS(navigator))) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
+        voiceLevel.ctx = new AC();
+        const p = voiceLevel.ctx.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_) { voiceLevel.ctx = null; }
+}
+// Ses öğesi bir kez ölçüm hattına bağlanır; yalnızca ses bağlamı çalışırken (aksi halde ses kısılabilir).
+async function voiceAnalyserReady() {
+    const ctx = voiceLevel.ctx;
+    if (!ctx) return;
+    try {
+        if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 300))]);
+    } catch (_) { /* yok say */ }
+    if (voiceLevel.wired || ctx.state !== 'running') return;
+    voiceLevel.wired = true;
+    try {
+        const src = ctx.createMediaElementSource(voiceGetPlayer());
+        const an = ctx.createAnalyser();
+        an.fftSize = 512;
+        an.smoothingTimeConstant = 0.5;
+        src.connect(an);
+        an.connect(ctx.destination);
+        voiceLevel.analyser = an;
+        voiceLevel.data = new Uint8Array(an.fftSize);
+    } catch (_) { voiceLevel.analyser = null; }
+}
+function voiceLevelTick(ts) {
+    voiceLevel.raf = 0;
+    const root = voiceEl('Root');
+    if (!root || !voiceState.call) return;
+    const ph = voiceState.phase;
+    const t = ts / 1000;
+    let target = 0;
+    if (ph === 'speaking') {
+        if (voiceLevel.analyser && voiceState.audio) {
+            voiceLevel.analyser.getByteTimeDomainData(voiceLevel.data);
+            let sum = 0;
+            for (let i = 0; i < voiceLevel.data.length; i++) { const v = (voiceLevel.data[i] - 128) / 128; sum += v * v; }
+            target = Math.min(1, Math.sqrt(sum / voiceLevel.data.length) * 4.5);
+        } else {
+            target = 0.25 + 0.45 * Math.abs(Math.sin(t * 5.1)) * (0.55 + 0.45 * Math.sin(t * 1.3));
+        }
+    } else if (ph === 'listening') {
+        target = 0.1 + 0.05 * Math.sin(t * 2.4);
+    } else if (ph === 'thinking') {
+        target = 0.14 + 0.1 * (0.5 + 0.5 * Math.sin(t * 3.2));
+    }
+    target = Math.max(target, voiceLevel.bump);
+    voiceLevel.bump *= 0.88;
+    voiceLevel.cur += (target - voiceLevel.cur) * (target > voiceLevel.cur ? 0.35 : 0.12);
+    root.style.setProperty('--lv', voiceLevel.cur.toFixed(3));
+    if (ph !== 'idle' || voiceLevel.cur > 0.005) voiceLevel.raf = requestAnimationFrame(voiceLevelTick);
+    else root.style.setProperty('--lv', '0');
+}
+function voiceLevelStart() {
+    if (voiceLevel.raf || !voiceState.call || voiceReducedMotion() || !window.requestAnimationFrame) return;
+    voiceLevel.raf = requestAnimationFrame(voiceLevelTick);
+}
+function voiceBump(v) {
+    voiceLevel.bump = Math.max(voiceLevel.bump, v);
+    voiceLevelStart();
+}
 function voiceBuzz() {
     try { if (voiceState.call && navigator.vibrate) navigator.vibrate(12); } catch (_) { /* yok say */ }
 }
@@ -12399,6 +12475,7 @@ function voiceGetPlayer() {
     return voiceState.player;
 }
 function voiceUnlockAudio() {
+    voiceAudioGraphInit();
     if (voiceState.unlocked) return;
     voiceState.unlocked = true;
     try {
@@ -12447,6 +12524,7 @@ function voiceSetPhase(phase, text) {
         cs.textContent = text || callLabels[phase] || '';
         cs.classList.toggle('is-alert', !!text && phase === 'idle');
     }
+    voiceLevelStart();
     const orb = voiceEl('Orb');
     if (orb) {
         const orbLabel = { idle: 'Konuşmak için dokunun', listening: 'Dinlemeyi bitir ve sor', thinking: 'Cevap hazırlanıyor', speaking: 'Sözünü kes ve konuş' };
@@ -12504,11 +12582,15 @@ function voiceStopSpeaking() {
     if (voiceState.phase === 'speaking') voiceSetPhase('idle');
 }
 
+// Tarayıcı sesi: dildeki seslerden kadın sesi tercih edilir (iPhone'da Yelda, Windows'ta Emel/Seda, adında female geçenler).
+const VOICE_FEMALE_RE = /yelda|emel|seda|filiz|zeynep|female|kadın|woman|samantha|karen|tingting|xiaoxiao|meijia/i;
+const VOICE_MALE_RE = /\bmale\b|erkek|cem|tolga|ahmet|daniel|alex|kangkang/i;
 function voicePickVoice(locale) {
     const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
     const base = locale.split('-')[0].toLowerCase();
-    return voices.find(v => v.lang && v.lang.toLowerCase() === locale.toLowerCase())
-        || voices.find(v => v.lang && v.lang.toLowerCase().startsWith(base)) || null;
+    const exact = voices.filter(v => v.lang && v.lang.toLowerCase().replace('_', '-') === locale.toLowerCase());
+    const same = exact.length ? exact : voices.filter(v => v.lang && v.lang.toLowerCase().startsWith(base));
+    return same.find(v => VOICE_FEMALE_RE.test(v.name)) || same.find(v => !VOICE_MALE_RE.test(v.name)) || same[0] || null;
 }
 
 function voiceSpeakBrowser(text, gen) {
@@ -12528,7 +12610,8 @@ function voiceSpeakBrowser(text, gen) {
             if (voice) u.voice = voice;
             u.rate = 1.02;
             const done = () => { if (--left <= 0) finish(gen === voiceState.gen); };
-            u.onstart = () => { started = true; };
+            u.onstart = () => { started = true; voiceBump(0.4); };
+            u.onboundary = () => voiceBump(0.6);
             u.onend = done;
             u.onerror = done;
             window.speechSynthesis.speak(u);
@@ -12544,15 +12627,24 @@ function voiceSpeakBrowser(text, gen) {
     });
 }
 
-async function voiceSpeakServer(answerId, gen) {
-    const res = await fetch('/api/voice/speak', {
+function voiceFetchSpeech(answerId, part) {
+    const body = part === undefined ? { answer_id: answerId } : { answer_id: answerId, part };
+    return fetch('/api/voice/speak', {
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-Web-Session': '1' },
-        body: JSON.stringify({ answer_id: answerId })
+        body: JSON.stringify(body)
+    }).then(res => {
+        if (!res.ok) throw new Error('speak ' + res.status);
+        return res.blob();
     });
-    if (!res.ok) throw new Error('speak ' + res.status);
-    const blob = await res.blob();
+}
+
+// Tek ses parçasını aynı ses öğesinde çalar. Döner: sonuna kadar çaldıysa true. Telefon engellerse 'autoplay' hatası.
+async function voicePlayBlob(blob, gen) {
     if (gen !== voiceState.gen) return false;
+    await voiceAnalyserReady();
+    if (gen !== voiceState.gen) return false;
+    if (voiceState.audioUrl) { URL.revokeObjectURL(voiceState.audioUrl); voiceState.audioUrl = null; }
     voiceState.audioUrl = URL.createObjectURL(blob);
     const audio = voiceGetPlayer();
     voiceState.audio = audio;
@@ -12572,6 +12664,34 @@ async function voiceSpeakServer(answerId, gen) {
     return outcome === 'ended' && gen === voiceState.gen;
 }
 
+// Akıcı okuma: cevap parça parça seslendirilir; bir parça çalarken sıradaki indirilir (ilk parça sunucuda
+// cevapla birlikte hazırlanmaya başlamıştır). Ortada bir parça alınamazsa kalan kısım tarayıcı sesiyle okunur.
+async function voiceSpeakServer(m, gen) {
+    const parts = Array.isArray(m.speech_parts) ? m.speech_parts.filter(x => typeof x === 'string' && x) : [];
+    if (parts.length < 1) {
+        const blob = await voiceFetchSpeech(m.answer_id);
+        return voicePlayBlob(blob, gen);
+    }
+    let next = voiceFetchSpeech(m.answer_id, 0);
+    for (let i = 0; i < parts.length; i++) {
+        let blob;
+        try {
+            blob = await next;
+        } catch (err) {
+            if (i === 0) throw err;
+            if (gen !== voiceState.gen) return false;
+            return voiceSpeakBrowser(parts.slice(i).join(' '), gen);
+        }
+        if (gen !== voiceState.gen) return false;
+        if (i + 1 < parts.length) {
+            next = voiceFetchSpeech(m.answer_id, i + 1);
+            next.catch(() => { /* sırası gelince ele alınır */ });
+        }
+        if (!(await voicePlayBlob(blob, gen))) return false;
+    }
+    return gen === voiceState.gen;
+}
+
 async function voiceSpeak(m) {
     if (!m || !m.text) return;
     voiceStopSpeaking();
@@ -12583,7 +12703,7 @@ async function voiceSpeak(m) {
     voiceState.speakBlocked = false;
     try {
         if (voiceState.cfg?.tts === 'server' && m.answer_id) {
-            try { finished = await voiceSpeakServer(m.answer_id, gen); } catch (err) {
+            try { finished = await voiceSpeakServer(m, gen); } catch (err) {
                 if (err && err.code === 'autoplay') blocked = true;
                 else if (gen === voiceState.gen) finished = await voiceSpeakBrowser(m.speech || m.text, gen);
             }
@@ -12622,9 +12742,11 @@ async function voiceAsk(question) {
     try {
         if (navigator.onLine === false) throw Object.assign(new Error('offline'), { offline: true });
         // Yapay zekâ cevabı (web araması dahil) 15 sn'yi aşabilir: uzun bekleme süresi
-        const r = await API.request('POST', '/api/voice/ask', { text: q, lang: voiceLang() }, { timeoutMs: 100000 });
+        // Cevap sunucu sesiyle okunacaksa sunucu ilk cümlenin sesini cevapla birlikte hazırlamaya başlar.
+        const willSpeak = voiceState.cfg?.tts === 'server' && (voiceState.speakOn || voiceState.call) && voiceUiVisible();
+        const r = await API.request('POST', '/api/voice/ask', { text: q, lang: voiceLang(), speak: !!willSpeak }, { timeoutMs: 100000 });
         if (r && r.answer) {
-            answer = { role: 'bot', text: r.answer, speech: typeof r.speech === 'string' ? r.speech : '', answer_id: r.answer_id, used: r.used, error: r.ok === false };
+            answer = { role: 'bot', text: r.answer, speech: typeof r.speech === 'string' ? r.speech : '', speech_parts: Array.isArray(r.speech_parts) ? r.speech_parts : null, answer_id: r.answer_id, used: r.used, error: r.ok === false };
             voiceState.messages.push(answer);
         } else if (r) {
             voiceState.messages.push({ role: 'bot', text: r.error || 'Yanıt alınamadı.', error: true });
@@ -12696,7 +12818,9 @@ function voiceListenBrowser(SR) {
         }
         if (input) input.value = (finalText + interim).trim();
         voiceSetCaption((finalText + interim).trim(), 'user');
+        voiceBump(0.5);
     };
+    rec.onspeechstart = () => voiceBump(0.35);
     rec.onerror = e => {
         const k = voiceKit();
         const code = k ? k.speechErrorCode(e.error) : (e.error === 'aborted' ? null : 'other');
@@ -12838,6 +12962,7 @@ async function loadVoicePage() {
     document.getElementById('voiceBack').addEventListener('click', () => navigateTo('mobile'));
     document.getElementById('voiceOrb').addEventListener('click', voiceMicClick);
     document.getElementById('voiceEnd').addEventListener('click', () => navigateTo('mobile'));
+    document.getElementById('voiceMenu').addEventListener('click', () => { voiceTeardown(); navigateTo('mobile'); });
     document.getElementById('voiceSpeakOn').addEventListener('change', e => { voiceState.speakOn = e.target.checked; if (!e.target.checked) voiceStopSpeaking(); });
     document.getElementById('voiceHandsFree').addEventListener('change', e => { voiceState.handsFree = e.target.checked; });
     document.getElementById('voiceStream').addEventListener('click', e => {

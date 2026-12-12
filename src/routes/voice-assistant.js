@@ -39,7 +39,7 @@ const QUERY_TOOL = {
     }
 };
 const providers = require('../lib/ai-providers');
-const { toSpeechText, buildSystemPrompt, LANGS } = require('../lib/voice-text');
+const { toSpeechText, buildSystemPrompt, splitSpeechChunks, LANGS } = require('../lib/voice-text');
 
 const MAX_TEXT_CHARS = 600;
 const MAX_AUDIO_B64 = 900 * 1024; // ~650 KB ses (yaklaşık 1 dakika)
@@ -109,10 +109,12 @@ module.exports = function registerVoiceAssistant(app, ctx) {
         const h = getHistory(uid).concat([{ role: 'user', text: userText }, { role: 'assistant', text: answer }]);
         sessions.set(uid, { ts: Date.now(), history: h.slice(-HISTORY_TURNS * 2) });
     };
-    const rememberAnswer = (uid, text, lang) => {
+    // parts: akıcı okuma için parçalar (splitSpeechChunks). Her parça ayrı seslendirilir; ilk parça cevapla birlikte
+    // hazırlanmaya başlayabilir (pending), böylece ses cevap ekrana gelir gelmez çalar.
+    const rememberAnswer = (uid, text, lang, parts) => {
         if (answers.size >= MAX_SESSIONS) answers.delete(answers.keys().next().value);
         const id = crypto.randomBytes(12).toString('hex');
-        answers.set(id, { userId: uid, text, lang, ts: Date.now(), spoken: 0 });
+        answers.set(id, { userId: uid, text, lang, ts: Date.now(), spoken: 0, parts: parts || [], partSpoken: {}, pending: {} });
         return id;
     };
     setInterval(() => {
@@ -152,7 +154,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
         message: { ok: false, error: msg }
     });
     const askLimiter = userLimiter('ask', 12, 'Çok hızlı soruyorsunuz. Bir dakika sonra tekrar deneyin.');
-    const audioLimiter = userLimiter('audio', 20, 'Çok fazla ses isteği gönderildi. Bir dakika sonra tekrar deneyin.');
+    const audioLimiter = userLimiter('audio', 40, 'Çok fazla ses isteği gönderildi. Bir dakika sonra tekrar deneyin.');
 
     // Yöneticinin belirlediği kişi başı günlük soru sınırı (0 = sınırsız). Yöneticiler muaf.
     async function voiceDailyLimit(req, res, next) {
@@ -245,8 +247,14 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 await recordAiUsage(uid, 'voice_assistant', String(model).slice(0, 80), usage.input, usage.output, req);
                 pushHistory(uid, text, answer);
                 const speech = await toSpoken(answer, lang);
-                const answerId = rememberAnswer(uid, speech, lang);
-                res.json({ ok: true, answer, speech, answer_id: answerId, lang, used, elapsed_ms: Date.now() - t0 });
+                const parts = splitSpeechChunks(speech.slice(0, MAX_SPEAK_CHARS));
+                const answerId = rememberAnswer(uid, speech, lang, parts);
+                // İstemci cevabı sunucu sesiyle okuyacaksa ilk parçanın seslendirmesi hemen başlatılır.
+                if (req.body.speak === true && cfg && cfg.configured && SERVER_TTS.includes(cfg.ttsMode) && parts.length) {
+                    const a = answers.get(answerId);
+                    a.pending[0] = synthesize(cfg, parts[0], lang).catch(err => err);
+                }
+                res.json({ ok: true, answer, speech, speech_parts: parts, answer_id: answerId, lang, used, elapsed_ms: Date.now() - t0 });
             } catch (err) {
                 if (err instanceof providers.ProviderError) {
                     const detail = safeDetail(err.detail, cfg);
@@ -283,11 +291,25 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             const id = req.body && req.body.answer_id;
             const a = typeof id === 'string' && /^[a-f0-9]{24}$/.test(id) ? answers.get(id) : null;
             if (!a || a.userId !== req.user.id || Date.now() - a.ts > ANSWER_TTL_MS) return res.status(404).json({ ok: false, error: 'Cevap bulunamadı' });
-            if (a.spoken >= MAX_SPEAK_PER_ANSWER) return res.status(429).json({ ok: false, error: 'Bu cevap zaten seslendirildi' });
+            // part verilirse yalnızca o parça seslendirilir (akıcı okuma); verilmezse cevabın tamamı.
+            const rawPart = req.body && req.body.part;
+            const part = rawPart === undefined || rawPart === null ? null : Number(rawPart);
+            if (part !== null && !(Number.isInteger(part) && part >= 0 && part < (a.parts || []).length)) return res.status(400).json({ ok: false, error: 'Geçersiz parça' });
+            const key = part === null ? 'all' : part;
+            const count = part === null ? a.spoken : (a.partSpoken[key] || 0);
+            if (count >= MAX_SPEAK_PER_ANSWER) return res.status(429).json({ ok: false, error: 'Bu cevap zaten seslendirildi' });
             const cfg = await store.getRuntime();
             if (!cfg.configured || !SERVER_TTS.includes(cfg.ttsMode)) return res.status(409).json({ ok: false, error: 'Sunucu tarafı seslendirme kapalı' });
-            a.spoken++;
-            const out = await synthesize(cfg, a.text.slice(0, MAX_SPEAK_CHARS), a.lang);
+            if (part === null) a.spoken++; else a.partSpoken[key] = count + 1;
+            let out;
+            if (part !== null && a.pending[part]) {
+                const p = a.pending[part];
+                delete a.pending[part];
+                out = await p;
+                if (out instanceof Error) throw out;
+            } else {
+                out = await synthesize(cfg, part === null ? a.text.slice(0, MAX_SPEAK_CHARS) : a.parts[part], a.lang);
+            }
             res.set('Content-Type', out.mime);
             res.set('Cache-Control', 'no-store');
             res.send(out.audio);

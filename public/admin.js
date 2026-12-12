@@ -1700,6 +1700,7 @@
         'gemini-2.5-pro-preview-tts': 'gemini-2.5-pro-preview-tts (önceki sürüm)'
     };
     var AI_GM_VOICE_NOTES = { Sulafat: 'sıcak', Achird: 'samimi', Kore: 'kararlı', Aoede: 'ferah', Leda: 'genç', Despina: 'yumuşak', Charon: 'bilgilendirici', Puck: 'neşeli', Fenrir: 'heyecanlı', Orus: 'kararlı', Zephyr: 'parlak', Gacrux: 'olgun', Achernar: 'yumuşak', Iapetus: 'net', Erinome: 'net', Algieba: 'akıcı', Schedar: 'dengeli', Vindemiatrix: 'nazik', Sadachbia: 'canlı', Umbriel: 'rahat', Callirrhoe: 'rahat', Autonoe: 'parlak', Enceladus: 'nefesli', Algenib: 'boğuk', Rasalgethi: 'bilgilendirici', Laomedeia: 'neşeli', Alnilam: 'kararlı', Pulcherrima: 'açık sözlü', Zubenelgenubi: 'gündelik', Sadaltager: 'bilgili' };
+    var AI_GM_FEMALE = { Sulafat: 1, Kore: 1, Aoede: 1, Leda: 1, Despina: 1, Callirrhoe: 1, Autonoe: 1, Erinome: 1, Laomedeia: 1, Achernar: 1, Gacrux: 1, Pulcherrima: 1, Vindemiatrix: 1, Zephyr: 1 };
     var AI_GM_PACES = [['normal', 'Normal'], ['slow', 'Yavaş ve net'], ['fast', 'Biraz hızlı']];
     var AI_MM_MODEL_LABELS = {
         'speech-2.8-turbo': 'speech-2.8-turbo (hızlı, daha ucuz)',
@@ -1764,7 +1765,14 @@
 
     function aiGeminiHtml(s, cat) {
         var models = arr(cat.gemini_tts_models).map(function (m) { return [m, AI_GM_MODEL_LABELS[m] || m]; });
-        var voices = arr(cat.gemini_voices).map(function (v) { return [v, v + (AI_GM_VOICE_NOTES[v] ? ' (' + AI_GM_VOICE_NOTES[v] + ')' : '')]; });
+        // Kadın sesleri önce listelenir; her seste "kadın" ya da "erkek" yazar.
+        var gmList = arr(cat.gemini_voices);
+        var voices = gmList.filter(function (v) { return AI_GM_FEMALE[v]; }).concat(gmList.filter(function (v) { return !AI_GM_FEMALE[v]; }))
+            .map(function (v) {
+                var bits = [AI_GM_FEMALE[v] ? 'kadın' : 'erkek'];
+                if (AI_GM_VOICE_NOTES[v]) bits.push(AI_GM_VOICE_NOTES[v]);
+                return [v, v + ' (' + bits.join(', ') + ')'];
+            });
         var keyNote = s.gemini_main_key_usable
             ? 'Ana sağlayıcınız Google Gemini olduğu için kayıtlı Google anahtarı kullanılır; ayrı anahtar gerekmez.'
             : 'Ana sağlayıcınız Google Gemini değil. Gemini sesi için buraya bir Google (Gemini API) anahtarı girin.';
