@@ -17,6 +17,8 @@ const {
     MEDIA_WATCH_WEBHOOK_KEY, N8N_WHATSAPP_PROCESSOR_URL, N8N_MODEL_INTEL_WEBHOOK_URL, MODEL_IMAGE_BRIDGE_URL
 } = require('./src/config');
 const { pool } = require('./src/db');
+const salesQueryLib = require('./src/lib/sales-query');
+const salesQuery = salesQueryLib.createSalesQuery(pool);
 // geo route modülünün (src/routes/geo.js) yardımcıları; models modülü kaydı sırasında doldurulur.
 // forecast route modülünün (src/routes/forecast.js) seed fonksiyonları; initDB kullanır.
 const seedHelpers = {};
@@ -3681,6 +3683,22 @@ async function resolveAssistantQuestion(question, phoneNumber) {
     }
 
     const conversationCtx = buildConversationContext(history);
+
+    // ═══ YAPILANDIRILMIŞ SATIŞ SORGUSU (beygir aralığı) ═══
+    // "90-110 hp", "doksan ile yüz on beygir", "100 beygir üstü" gibi sorular serbest SQL üretimine bırakılmaz:
+    // sayısal beygir süzgeci + marka/il/dönem/çekişle kesin rakam ya da açık "veri yok" döner.
+    // Bariz yazım hatası (1110 hp) düzeltilir ve cevapta söylenir; anlamsızsa geri sorulur. Hata olursa eski motor dener.
+    try {
+        const salesArgs = salesQueryLib.argsFromQuestion(question, { detectBrands, detectCity });
+        if (salesArgs) {
+            const r = await salesQuery.run(salesArgs, latestPeriod);
+            if (r && r.text) {
+                return { ok: true, intent: r.clarify ? 'clarify' : 'sales_query', answer: r.text, parser: 'sales-query' };
+            }
+        }
+    } catch (salesErr) {
+        console.error(`❌ Satış sorgusu hatası: ${salesErr.message}`);
+    }
 
     // ═══ CİRO SORGULARI İÇİN ÖZEL MOTOR ═══
     try {
