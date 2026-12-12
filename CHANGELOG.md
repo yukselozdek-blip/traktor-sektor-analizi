@@ -2,6 +2,18 @@
 
 ## Aralık 2026 — sesli yapay zekâ asistanı
 
+### 12 Aralık 2026 — MiniMax sohbetinde "Asistan şu an yanıt veremiyor" düzeltmesi
+- OpenAI uyumlu uç nokta MiniMax ise (`*.minimax.io` / `*.minimaxi.com`) istek MiniMax'ın beklediği biçimde gönderilir: `reasoning_effort: "low"` (M3.1-Flash/M4'te varsayılan "max" olduğu için model uzun düşünüp sınıra takılıyordu), `max_completion_tokens: 8000` (düşünce jetonları sınırdan düşer), `reasoning_split: true`; çağrı süresi 60 sn. Diğer uyumlu sağlayıcılarda sınır 4000 jetona çıkarıldı.
+- Araç turunda asistan mesajı düşünce alanlarıyla (`reasoning_content`, `reasoning_details`) birlikte geri gönderilir; düşünce etiketleri (`<think>`, yarım kalanlar dahil) yalnızca konuşulacak metinden çıkarılır.
+- HTTP 200 ile gelen MiniMax hata kodları (`base_resp.status_code`, ör. 1004 yetki, 1008 bakiye) ve "yalnızca düşündü, metin yok" (`finish_reason=length`) durumu artık "boş yanıt" yerine nedenleriyle bildirilir.
+- Hata görünürlüğü: sunucu kaydı `voice ask provider error: status=… detail=…` sağlayıcının asıl hatasını yazar; yönetici hesabıyla sorulduğunda sohbet balonunda "(Yönetici bilgisi: …)" eki görünür, müşteriler yalnızca genel mesajı görür. "Bağlantıyı test et" artık asistanın veri aracını da gönderir ve boş yanıtı hata sayar. Anahtarlar her yerde gizlenir.
+- Testler: sahte MiniMax yanıtlarıyla istek parametreleri, araç turu, `base_resp` hataları, `finish_reason=length`, düşünce etiketi temizliği ve yönetici/müşteri hata mesajları.
+
+### 12 Aralık 2026 — Her sayfada mikrofon
+- Uygulamanın üst çubuğuna (bildirim zilinin yanına) mikrofon düğmesi eklendi. Müşteri hangi sayfada olursa olsun dokununca sağ üstte küçük bir sesli sohbet paneli açılır ve dinleme hemen başlar; cevap panelde görünür ve ayarlı sesle (tarayıcı, OpenAI ya da MiniMax) okunur. Yazarak sorma, "Cevapları sesli oku", "Cevaptan sonra beni yine dinle", sohbeti temizleme ve Esc ile kapatma var. Mobilde panel alttan açılır.
+- Panel Sesli Asistan sayfasıyla aynı uçları (`/api/voice/*`), paket kapısını, kotayı ve hız sınırlarını kullanır; sohbet sayfayla ortaktır. Paket dışındaki kullanıcıya panelde paketler bağlantısı gösterilir. Sesli Asistan sayfasındayken üstteki mikrofon o sayfanın mikrofonunu kullanır. Tarayıcı konuşma tanımayı desteklemiyorsa (ör. Firefox) ve sunucu ses tanıma kapalıysa panel yazı alanına odaklanır.
+- Yönetim paneli: OpenAI ses tanıma veya seslendirme seçiliyken kayıtlı OpenAI ses anahtarı ana sağlayıcının anahtarıyla aynıysa (ve sağlayıcı OpenAI değilse) ya da hiç OpenAI ses anahtarı yoksa uyarı gösterilir (`voice_key_same_as_main`).
+
 ### 12 Aralık 2026 — MiniMax doğal sesi
 - "Cevabı sesli okuma" için yeni seçenek: MiniMax doğal ses (T2A v2, `POST /v1/t2a_v2`, mp3). Ses modeli (`speech-2.8-turbo` varsayılan, `speech-2.8-hd`, önceki `speech-2.6-*`) ve her dil için ayrı ses (Türkçe `Turkish_CalmWoman` / `Turkish_Trustworthyman`, İngilizce ve Çince sistem sesleri; klonlanmış ses kimliği de yazılabilir) panelden seçilir. Cevap hangi dildeyse o dilin sesi ve `language_boost` kullanılır.
 - Anahtar: ana sağlayıcı MiniMax ise (OpenAI uyumlu, uç nokta `*.minimax.io` / `*.minimaxi.com`) kayıtlı ana anahtar ve o adresin bölgesi kullanılır; değilse isteğe bağlı ayrı MiniMax anahtarı (şifreli, maskeli) ve bölge (uluslararası / Çin) girilir.

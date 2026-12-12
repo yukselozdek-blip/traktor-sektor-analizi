@@ -613,6 +613,7 @@ async function init() {
 
     bindSidebarInteractions();
     bindModelIntelInteractions();
+    bindVoiceDock();
 
     const pageContent = document.getElementById('pageContent');
     if (pageContent && pageContent.dataset.sidebarAutoHideBound !== 'true') {
@@ -12235,10 +12236,18 @@ async function loadChatbotPage() {
 // Müşteri konuşarak (veya yazarak) soru sorar; cevap ekranda görünür ve sesli okunur.
 // Konuşma tanıma: tarayıcının Web Speech API'si; yoksa ve yönetici açtıysa sunucuya kayıt (MediaRecorder).
 // Seslendirme: tarayıcı sesi veya yönetici açtıysa sunucudan doğal ses. Olaylar addEventListener ile (CSP uyumlu).
+// Aynı mantık iki yerde çalışır: Sesli Asistan sayfası (öğe kimlikleri 'voice…') ve her sayfanın üst çubuğundaki
+// mikrofonla açılan küçük panel ('voiceDock…'). voiceState.ui hangisinin etkin olduğunu tutar.
 const voiceState = {
-    cfg: null, messages: [], busy: false, phase: 'idle', speakOn: true, handsFree: false,
+    cfg: null, messages: [], busy: false, phase: 'idle', speakOn: true, handsFree: false, ui: 'voice',
     rec: null, recorder: null, chunks: [], recTimer: null, audio: null, audioUrl: null, gen: 0
 };
+function voiceEl(name) { return document.getElementById(voiceState.ui + name); }
+// Etkin görünüm ekranda mı? (Panel kapatıldıysa gelen cevap sesli okunmaz, mikrofon yeniden açılmaz.)
+function voiceUiVisible() {
+    if (voiceState.ui === 'voiceDock') return voiceDockIsOpen();
+    return !!voiceEl('Root');
+}
 const VOICE_SUGGESTIONS = [
     'Geçen ay en çok satan traktör markası hangisi?',
     'Konya bölgesinde hangi markalar öne çıkıyor?',
@@ -12257,9 +12266,11 @@ function voiceMicAvailable() {
 
 function voiceSetPhase(phase, text) {
     voiceState.phase = phase;
-    const page = document.querySelector('.voice-page');
-    if (page) page.setAttribute('data-phase', phase);
-    const st = document.getElementById('voiceStatus');
+    const root = voiceEl('Root');
+    if (root) root.setAttribute('data-phase', phase);
+    const dockBtn = document.getElementById('voiceDockBtn');
+    if (dockBtn) dockBtn.setAttribute('data-phase', voiceState.ui === 'voiceDock' || currentPage === 'voice' ? phase : 'idle');
+    const st = voiceEl('Status');
     const labels = {
         idle: voiceMicAvailable() ? 'Konuşmak için mikrofona dokunun' : 'Sorunuzu aşağıya yazın',
         listening: 'Dinliyorum…',
@@ -12267,7 +12278,7 @@ function voiceSetPhase(phase, text) {
         speaking: 'Cevap okunuyor… Durdurmak için dokunun'
     };
     if (st) st.textContent = text || labels[phase] || '';
-    const mic = document.getElementById('voiceMic');
+    const mic = voiceEl('Mic');
     if (mic) {
         const label = phase === 'listening' ? 'Dinlemeyi bitir' : phase === 'speaking' ? 'Okumayı durdur' : 'Konuşarak sor';
         mic.setAttribute('aria-label', label);
@@ -12291,7 +12302,7 @@ function voiceMessageHtml(m) {
 }
 
 function voiceRender() {
-    const stream = document.getElementById('voiceStream');
+    const stream = voiceEl('Stream');
     if (!stream) return;
     if (!voiceState.messages.length) {
         stream.innerHTML = `<div class="chatbot-empty">
@@ -12383,7 +12394,7 @@ async function voiceSpeak(m) {
             voiceSetPhase('idle');
         }
     }
-    if (finished && voiceState.handsFree && document.getElementById('voiceMic')) voiceStartListening();
+    if (finished && voiceState.handsFree && voiceUiVisible()) voiceStartListening();
 }
 
 // ---- Soru gönderme ----
@@ -12391,8 +12402,8 @@ async function voiceAsk(question) {
     const q = String(question || '').replace(/\s+/g, ' ').trim().slice(0, voiceState.cfg?.max_chars || 600);
     if (!q || voiceState.busy) return;
     voiceStopSpeaking();
-    const input = document.getElementById('voiceInput');
-    const send = document.getElementById('voiceSend');
+    const input = voiceEl('Input');
+    const send = voiceEl('Send');
     if (input) input.value = '';
     voiceState.messages.push({ role: 'user', text: q });
     voiceState.busy = true;
@@ -12419,7 +12430,7 @@ async function voiceAsk(question) {
         voiceSetPhase('idle');
         voiceRender();
     }
-    if (answer && !answer.error && voiceState.speakOn) voiceSpeak(answer);
+    if (answer && !answer.error && voiceState.speakOn && voiceUiVisible()) voiceSpeak(answer);
 }
 
 // ---- Dinleme ----
@@ -12445,7 +12456,7 @@ function voiceListenBrowser(SR) {
     rec.maxAlternatives = 1;
     let finalText = '';
     let failed = '';
-    const input = document.getElementById('voiceInput');
+    const input = voiceEl('Input');
     rec.onresult = e => {
         let interim = '';
         for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -12541,8 +12552,10 @@ function voiceTeardown() {
 async function loadVoicePage() {
     const content = document.getElementById('pageContent');
     if (!content) return;
+    voiceDockClose();
+    voiceState.ui = 'voice';
     content.innerHTML = `
-        <div class="chatbot-page voice-page" data-phase="idle">
+        <div class="chatbot-page voice-page" id="voiceRoot" data-phase="idle">
             <div class="chatbot-header">
                 <div class="chatbot-header__title">
                     <i class="fas fa-headset" aria-hidden="true"></i>
@@ -12555,8 +12568,8 @@ async function loadVoicePage() {
                 <button type="button" class="voice-mic" id="voiceMic" aria-pressed="false" aria-label="Konuşarak sor"><i class="fas fa-microphone" aria-hidden="true"></i></button>
                 <p class="voice-status" id="voiceStatus" role="status"></p>
                 <div class="voice-toggles">
-                    <label class="voice-toggle"><input type="checkbox" id="voiceSpeakOn" checked> <span>Cevapları sesli oku</span></label>
-                    <label class="voice-toggle"><input type="checkbox" id="voiceHandsFree"> <span>Cevaptan sonra beni yine dinle</span></label>
+                    <label class="voice-toggle"><input type="checkbox" id="voiceSpeakOn"${voiceState.speakOn ? ' checked' : ''}> <span>Cevapları sesli oku</span></label>
+                    <label class="voice-toggle"><input type="checkbox" id="voiceHandsFree"${voiceState.handsFree ? ' checked' : ''}> <span>Cevaptan sonra beni yine dinle</span></label>
                 </div>
             </div>
             <form class="chatbot-input-bar" id="voiceForm">
@@ -12565,10 +12578,7 @@ async function loadVoicePage() {
                 <button type="submit" id="voiceSend" class="chatbot-send-btn" aria-label="Gönder"><i class="fas fa-paper-plane" aria-hidden="true"></i></button>
             </form>
         </div>`;
-    voiceState.messages = [];
-    voiceState.busy = false;
-    voiceState.speakOn = true;
-    voiceState.handsFree = false;
+    // Üst çubuktaki panelde başlayan sohbet burada sürer (geçmiş aynı).
     document.getElementById('voiceForm').addEventListener('submit', e => { e.preventDefault(); voiceAsk(document.getElementById('voiceInput').value); });
     document.getElementById('voiceClear').addEventListener('click', voiceClear);
     document.getElementById('voiceMic').addEventListener('click', voiceMicClick);
@@ -12583,20 +12593,158 @@ async function loadVoicePage() {
     if (window.speechSynthesis) window.speechSynthesis.getVoices(); // ses listesini önceden yükle
     voiceRender();
     voiceSetPhase('idle');
+    await voiceLoadConfig(true);
+    if (voiceState.ui !== 'voice') return;
+    voiceApplyConfig();
+    voiceSetPhase('idle');
+}
+
+async function voiceLoadConfig(force) {
+    if (voiceState.cfg && !force && Date.now() - (voiceState.cfgAt || 0) < 5 * 60 * 1000) return voiceState.cfg;
     try {
         voiceState.cfg = await API.request('GET', `/api/voice/config?_=${Date.now()}`);
+        voiceState.cfgAt = Date.now();
     } catch (_) { voiceState.cfg = null; }
-    const sub = document.getElementById('voiceSubtitle');
+    return voiceState.cfg;
+}
+
+// Etkin görünümün alt başlığını ve "beni yine dinle" seçeneğini ayarlara göre günceller.
+function voiceApplyConfig() {
+    const sub = voiceEl('Subtitle');
     if (sub && voiceState.cfg) {
         sub.textContent = voiceState.cfg.mode === 'ai'
             ? (voiceState.cfg.web_search ? 'Uygulama verileri ve güncel web bilgisiyle cevap verir' : 'Uygulama verileriyle cevap verir')
             : 'Uygulamadaki satış verileriyle cevap verir';
     }
-    if (!voiceMicAvailable()) {
-        const hf = document.getElementById('voiceHandsFree');
-        if (hf) hf.closest('label').hidden = true;
-    }
+    const hf = voiceEl('HandsFree');
+    if (hf) hf.closest('label').hidden = !voiceMicAvailable();
+}
+
+// ---- Üst çubuktaki mikrofon: her sayfadan açılan küçük sesli sohbet paneli ----
+function voiceDockIsOpen() {
+    const dock = document.getElementById('voiceDockRoot');
+    return !!(dock && !dock.hidden);
+}
+
+function voiceDockBuild() {
+    let dock = document.getElementById('voiceDockRoot');
+    if (dock) return dock;
+    dock = document.createElement('section');
+    dock.id = 'voiceDockRoot';
+    dock.className = 'voice-dock';
+    dock.setAttribute('role', 'dialog');
+    dock.setAttribute('aria-labelledby', 'voiceDockTitle');
+    dock.setAttribute('data-phase', 'idle');
+    dock.hidden = true;
+    dock.innerHTML = `
+        <div class="voice-dock__head">
+            <i class="fas fa-headset" aria-hidden="true"></i>
+            <div class="voice-dock__title"><h2 id="voiceDockTitle">Sesli Asistan</h2><p id="voiceDockSubtitle">Konuşarak sorun, sesli cevap alın</p></div>
+            <button type="button" class="voice-dock__icon" id="voiceDockClear" aria-label="Sohbeti temizle" title="Sohbeti temizle"><i class="fas fa-trash-can" aria-hidden="true"></i></button>
+            <button type="button" class="voice-dock__icon" id="voiceDockClose" aria-label="Kapat" title="Kapat"><i class="fas fa-xmark" aria-hidden="true"></i></button>
+        </div>
+        <div class="chatbot-stream voice-dock__stream" id="voiceDockStream" aria-live="polite"></div>
+        <div class="voice-controls voice-dock__controls">
+            <button type="button" class="voice-mic" id="voiceDockMic" aria-pressed="false" aria-label="Konuşarak sor"><i class="fas fa-microphone" aria-hidden="true"></i></button>
+            <p class="voice-status" id="voiceDockStatus" role="status"></p>
+            <div class="voice-toggles">
+                <label class="voice-toggle"><input type="checkbox" id="voiceDockSpeakOn"> <span>Cevapları sesli oku</span></label>
+                <label class="voice-toggle"><input type="checkbox" id="voiceDockHandsFree"> <span>Cevaptan sonra beni yine dinle</span></label>
+            </div>
+        </div>
+        <form class="chatbot-input-bar voice-dock__form" id="voiceDockForm">
+            <label for="voiceDockInput" class="sr-only">Sorunuz</label>
+            <input id="voiceDockInput" type="text" placeholder="Ya da sorunuzu yazın…" maxlength="600" autocomplete="off">
+            <button type="submit" id="voiceDockSend" class="chatbot-send-btn" aria-label="Gönder"><i class="fas fa-paper-plane" aria-hidden="true"></i></button>
+        </form>`;
+    document.body.appendChild(dock);
+    dock.querySelector('#voiceDockForm').addEventListener('submit', e => { e.preventDefault(); voiceAsk(dock.querySelector('#voiceDockInput').value); });
+    dock.querySelector('#voiceDockClear').addEventListener('click', voiceClear);
+    dock.querySelector('#voiceDockClose').addEventListener('click', () => voiceDockClose(true));
+    dock.querySelector('#voiceDockMic').addEventListener('click', voiceMicClick);
+    dock.querySelector('#voiceDockSpeakOn').addEventListener('change', e => { voiceState.speakOn = e.target.checked; if (!e.target.checked) voiceStopSpeaking(); });
+    dock.querySelector('#voiceDockHandsFree').addEventListener('change', e => { voiceState.handsFree = e.target.checked; });
+    dock.querySelector('#voiceDockStream').addEventListener('click', e => {
+        const chip = e.target.closest('[data-voice-q]');
+        if (chip) return voiceAsk(chip.getAttribute('data-voice-q'));
+        const rp = e.target.closest('[data-voice-replay]');
+        if (rp) voiceSpeak(voiceState.messages[Number(rp.getAttribute('data-voice-replay'))]);
+    });
+    dock.addEventListener('keydown', e => { if (e.key === 'Escape') voiceDockClose(true); });
+    return dock;
+}
+
+function voiceDockSetExpanded(open) {
+    const b = document.getElementById('voiceDockBtn');
+    if (b) b.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+async function voiceDockOpen() {
+    const dock = voiceDockBuild();
+    voiceState.ui = 'voiceDock';
+    dock.querySelector('#voiceDockSpeakOn').checked = voiceState.speakOn;
+    dock.querySelector('#voiceDockHandsFree').checked = voiceState.handsFree;
+    dock.hidden = false;
+    voiceDockSetExpanded(true);
+    if (window.speechSynthesis) window.speechSynthesis.getVoices();
+    voiceRender();
     voiceSetPhase('idle');
+    const access = await ensureFeatureAccess(['ai_insights', 'ai_insights_limited'], 'voice');
+    if (voiceState.ui !== 'voiceDock' || dock.hidden) return;
+    // Paket bilgisi alınamadıysa (ağ hatası) paneli kapatmayız; sunucu yine paket kontrolünü yapar.
+    if (!access.allowed && access.reason !== 'unknown') {
+        voiceEl('Stream').innerHTML = `<div class="chatbot-empty">
+            <div class="chatbot-empty__icon" aria-hidden="true"><i class="fas fa-lock"></i></div>
+            <h3>Sesli Asistan paketinizde yok</h3>
+            <p>Bu özellik için planınızı yükseltmeniz gerekiyor.</p>
+            <button type="button" class="chatbot-suggestion-chip" data-voice-upgrade>Paketleri gör</button>
+        </div>`;
+        voiceEl('Stream').querySelector('[data-voice-upgrade]').addEventListener('click', () => { voiceDockClose(); navigateTo('subscription'); });
+        voiceEl('Mic').disabled = true;
+        voiceEl('Send').disabled = true;
+        voiceEl('Input').disabled = true;
+        voiceEl('Status').textContent = '';
+        return;
+    }
+    voiceEl('Send').disabled = voiceState.busy;
+    voiceEl('Input').disabled = false;
+    await voiceLoadConfig(false);
+    if (voiceState.ui !== 'voiceDock' || dock.hidden) return;
+    voiceApplyConfig();
+    voiceSetPhase('idle');
+    // Mikrofona dokunan kişi doğrudan konuşmak ister: dinlemeyi hemen başlat; mikrofon yoksa yazı alanına odaklan.
+    if (voiceMicAvailable()) voiceStartListening();
+    else voiceEl('Input').focus();
+}
+
+function voiceDockClose(returnFocus) {
+    const dock = document.getElementById('voiceDockRoot');
+    if (!dock || dock.hidden) return;
+    if (voiceState.ui === 'voiceDock') { voiceStopListening(); voiceStopSpeaking(); }
+    dock.hidden = true;
+    voiceDockSetExpanded(false);
+    const btn = document.getElementById('voiceDockBtn');
+    if (btn) btn.setAttribute('data-phase', 'idle');
+    if (returnFocus && btn) btn.focus();
+}
+
+// Sesli Asistan sayfasındaysa o sayfanın mikrofonunu kullanır; diğer sayfalarda paneli açar/kapatır.
+function voiceDockToggle() {
+    if (currentPage === 'voice' && document.getElementById('voiceMic')) {
+        voiceState.ui = 'voice';
+        return voiceMicClick();
+    }
+    if (voiceDockIsOpen()) {
+        // Panel açıkken üstteki mikrofon da konuşmayı başlatır/durdurur; ikinci dokunuş dinlemiyorsa paneli kapatır.
+        if (voiceState.phase === 'listening' || voiceState.phase === 'speaking') return voiceMicClick();
+        return voiceDockClose(true);
+    }
+    voiceDockOpen();
+}
+
+function bindVoiceDock() {
+    const b = document.getElementById('voiceDockBtn');
+    if (b && !b.dataset.voiceBound) { b.dataset.voiceBound = '1'; b.addEventListener('click', voiceDockToggle); }
 }
 
 

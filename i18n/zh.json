@@ -3549,5 +3549,9 @@
   "Sesli asistan için günlük soru sınırına ulaştınız. Yarın tekrar deneyebilirsiniz.": "您已达到语音助手每日提问上限，明天可再试。",
   "Asistan şu an yanıt veremiyor. Lütfen biraz sonra tekrar deneyin.": "助手暂时无法回答，请稍后再试。",
   "Ses yazıya çevrilemedi. Lütfen tekrar deneyin veya yazarak sorun.": "语音无法转为文字。请重试或输入问题。",
-  "Asistan şu an kullanılamıyor, lütfen tekrar deneyin.": "助手暂时不可用，请重试。"
+  "Asistan şu an kullanılamıyor, lütfen tekrar deneyin.": "助手暂时不可用，请重试。",
+  "Sesli asistanla konuş": "与语音助手对话",
+  "Sesli Asistan paketinizde yok": "您的套餐不包含语音助手",
+  "Bu özellik için planınızı yükseltmeniz gerekiyor.": "使用此功能需要升级您的套餐。",
+  "Paketleri gör": "查看套餐"
 }

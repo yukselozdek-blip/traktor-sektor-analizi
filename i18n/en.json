@@ -3497,5 +3497,9 @@
   "Sesli asistan için günlük soru sınırına ulaştınız. Yarın tekrar deneyebilirsiniz.": "You have reached the daily question limit for the voice assistant. You can try again tomorrow.",
   "Asistan şu an yanıt veremiyor. Lütfen biraz sonra tekrar deneyin.": "The assistant can't answer right now. Please try again shortly.",
   "Ses yazıya çevrilemedi. Lütfen tekrar deneyin veya yazarak sorun.": "Your voice could not be converted to text. Please try again or type your question.",
-  "Asistan şu an kullanılamıyor, lütfen tekrar deneyin.": "The assistant is unavailable right now, please try again."
+  "Asistan şu an kullanılamıyor, lütfen tekrar deneyin.": "The assistant is unavailable right now, please try again.",
+  "Sesli asistanla konuş": "Talk to the voice assistant",
+  "Sesli Asistan paketinizde yok": "The voice assistant is not in your plan",
+  "Bu özellik için planınızı yükseltmeniz gerekiyor.": "You need to upgrade your plan for this feature.",
+  "Paketleri gör": "See plans"
 }

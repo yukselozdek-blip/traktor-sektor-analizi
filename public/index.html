@@ -14,7 +14,7 @@
     <script src="/vendor/leaflet/leaflet.js"></script>
     <script src="/vendor/purify.min.js"></script>
     <script src="/vendor/qrcode.js"></script>
-    <link rel="stylesheet" href="style.css?v=6.7-voice">
+    <link rel="stylesheet" href="style.css?v=6.8-voicedock">
     <link rel="stylesheet" href="billing.css?v=1.3">
     <link rel="stylesheet" href="media-watch.css?v=1.0">
 </head>
@@ -185,6 +185,9 @@
                     <option value="2020">2020</option>
                     <option value="2026">2026</option>
                 </select>
+                <button type="button" class="btn-icon voice-dock-btn" id="voiceDockBtn" title="Sesli Asistan" aria-label="Sesli asistanla konuş" aria-haspopup="dialog" aria-expanded="false" data-phase="idle">
+                    <i class="fas fa-microphone" aria-hidden="true"></i>
+                </button>
                 <button class="btn-icon" data-on-click="loadNotifications()" title="Bildirimler">
                     <i class="fas fa-bell"></i>
                     <span class="badge" id="notifBadge" style="display:none">0</span>
@@ -220,7 +223,7 @@
     <script src="api_v3.js?v=6.1-session"></script>
     <script src="brand_experience.js?v=1.1"></script>
     <script src="report_registry.js?v=1.4"></script>
-    <script src="app_v3.js?v=6.7-voice"></script>
+    <script src="app_v3.js?v=6.8-voicedock"></script>
     <script src="/a11y.js?v=1.5"></script>
 </body>
 </html>

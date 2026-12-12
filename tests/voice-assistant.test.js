@@ -6,7 +6,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { startServer, SKIP_DB, SKIP_REASON } = require('./helpers');
 const { encrypt, decrypt, validateBaseUrl, redactSecrets, createAiSettingsStore, minimaxOrigin } = require('../src/lib/ai-settings');
-const { speakMinimax, ProviderError } = require('../src/lib/ai-providers');
+const { speakMinimax, ProviderError, runChat, stripThink } = require('../src/lib/ai-providers');
 const { toSpeechText, buildSystemPrompt } = require('../src/lib/voice-text');
 
 describe('ai-settings yardımcıları', () => {
@@ -110,6 +110,16 @@ describe('MiniMax seslendirme ayarları', () => {
         assert.equal(view.minimax_main_key_usable, true);
     });
 
+    it('OpenAI ses anahtarı ana anahtarla aynıysa ve sağlayıcı OpenAI değilse yönetim görünümü uyarır', async () => {
+        const same = await storeWith({ ...base, provider: 'openai_compatible', base_url: 'https://api.minimax.io/v1', api_key_enc: encrypt(FAKE), voice_api_key_enc: encrypt(FAKE), stt_mode: 'openai', tts_mode: 'minimax' }).getAdminView();
+        assert.equal(same.voice_key_same_as_main, true);
+        assert.ok(!JSON.stringify(same).includes(FAKE));
+        const differ = await storeWith({ ...base, provider: 'openai_compatible', base_url: 'https://api.minimax.io/v1', api_key_enc: encrypt(FAKE), voice_api_key_enc: encrypt(OWN), stt_mode: 'openai' }).getAdminView();
+        assert.equal(differ.voice_key_same_as_main, false);
+        const openaiMain = await storeWith({ ...base, provider: 'openai', api_key_enc: encrypt(FAKE), voice_api_key_enc: encrypt(FAKE), stt_mode: 'openai' }).getAdminView();
+        assert.equal(openaiMain.voice_key_same_as_main, false);
+    });
+
     it('validatePatch MiniMax alanlarını doğrular', () => {
         const store = createAiSettingsStore({ query: async () => ({ rows: [] }) });
         assert.ok(store.validatePatch({ tts_mode: 'minimax' }).patch);
@@ -154,6 +164,86 @@ describe('MiniMax seslendirme ayarları', () => {
     });
 });
 
+describe('MiniMax sohbet çağrısı (sahte yanıtlar, ağ yok)', () => {
+    const FAKE = 'test-only-minimax-chat-key-QRST9876';
+    const cfg = { provider: 'openai_compatible', model: 'MiniMax-M3.1-Flash', baseUrl: 'https://api.minimax.io/v1', apiKey: FAKE };
+    const ok = json => ({ ok: true, status: 200, json: async () => json, text: async () => JSON.stringify(json) });
+    const recorder = replies => {
+        const bodies = [];
+        const impl = async (url, init) => { bodies.push({ url, body: JSON.parse(init.body), headers: init.headers }); return replies.shift(); };
+        return { bodies, impl };
+    };
+
+    it('MiniMax için düşünce derinliği düşük, sınır geniş ve düşünce ayrı alanda istenir; düşünce sese gitmez', async () => {
+        const { bodies, impl } = recorder([ok({ model: 'MiniMax-M3.1-Flash', choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '<think>kullanıcı selam veriyor</think>Merhaba, nasıl yardımcı olabilirim?' } }], usage: { prompt_tokens: 5, completion_tokens: 9 }, base_resp: { status_code: 0, status_msg: '' } })]);
+        const r = await runChat(cfg, { system: 's', userText: 'Selam' }, impl);
+        assert.equal(r.text, 'Merhaba, nasıl yardımcı olabilirim?');
+        assert.equal(bodies[0].url, 'https://api.minimax.io/v1/chat/completions');
+        assert.equal(bodies[0].body.reasoning_effort, 'low');
+        assert.equal(bodies[0].body.reasoning_split, true);
+        assert.ok(bodies[0].body.max_completion_tokens >= 4000);
+        assert.equal(bodies[0].body.max_tokens, undefined);
+    });
+
+    it('araç turunda asistan mesajı düşünce alanlarıyla birlikte geri gönderilir', async () => {
+        const call = { id: 'call_1', type: 'function', function: { name: 'query_app_data', arguments: '{"question":"2025 en çok satan marka"}' } };
+        const { bodies, impl } = recorder([
+            ok({ choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: '', reasoning_content: 'veriye bakmalıyım', reasoning_details: [{ type: 'reasoning.text', text: 'veriye bakmalıyım' }], tool_calls: [call] } }], base_resp: { status_code: 0 } }),
+            ok({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '2025 yılında en çok satan marka New Holland oldu.', reasoning_content: 'cevap hazır' } }], base_resp: { status_code: 0 } })
+        ]);
+        const asked = [];
+        const tools = [{ name: 'query_app_data', description: 'd', parameters: { type: 'object', properties: { question: { type: 'string' } } }, run: async a => { asked.push(a.question); return 'New Holland 1. sırada'; } }];
+        const r = await runChat(cfg, { system: 's', userText: 'En çok satan marka?', tools }, impl);
+        assert.equal(r.text, '2025 yılında en çok satan marka New Holland oldu.');
+        assert.deepEqual(asked, ['2025 en çok satan marka']);
+        assert.ok(r.toolsUsed.has('query_app_data'));
+        assert.equal(bodies[0].body.tools[0].function.name, 'query_app_data');
+        const second = bodies[1].body.messages;
+        const assistant = second[second.length - 2];
+        assert.equal(assistant.role, 'assistant');
+        assert.equal(assistant.reasoning_content, 'veriye bakmalıyım');
+        assert.deepEqual(assistant.reasoning_details, [{ type: 'reasoning.text', text: 'veriye bakmalıyım' }]);
+        assert.deepEqual(assistant.tool_calls, [call]);
+        assert.deepEqual(second[second.length - 1], { role: 'tool', tool_call_id: 'call_1', content: 'New Holland 1. sırada' });
+    });
+
+    it('HTTP 200 ile gelen MiniMax hata kodu sağlayıcı hatasına çevrilir ve anahtar sızmaz', async () => {
+        const { impl } = recorder([ok({ id: 'x', choices: null, base_resp: { status_code: 1004, status_msg: 'authorization failed ' + FAKE } })]);
+        await assert.rejects(runChat(cfg, { system: 's', userText: 'Selam' }, impl), err => {
+            assert.ok(err instanceof ProviderError);
+            assert.equal(err.status, 401);
+            assert.match(err.detail, /MiniMax 1004: authorization failed/);
+            assert.ok(!err.detail.includes(FAKE));
+            return true;
+        });
+        const bal = recorder([ok({ base_resp: { status_code: 1008, status_msg: 'insufficient balance' } })]);
+        await assert.rejects(runChat(cfg, { system: 's', userText: 'Selam' }, bal.impl), err => err.status === 402 && /insufficient balance/.test(err.detail));
+    });
+
+    it('model yalnızca düşünüp sınıra takılırsa nedeni açıkça bildirilir', async () => {
+        const { impl } = recorder([ok({ choices: [{ finish_reason: 'length', message: { role: 'assistant', content: '<think>uzun uzun düşünüyorum', reasoning_content: '...' } }], base_resp: { status_code: 0 } })]);
+        await assert.rejects(runChat(cfg, { system: 's', userText: 'Selam' }, impl), err => err.status === 502 && /finish_reason=length/.test(err.detail));
+    });
+
+    it('sağlayıcı hata gövdesindeki anahtar gizlenir; MiniMax dışı uyumlu sağlayıcılara MiniMax parametreleri gönderilmez', async () => {
+        const bad = async () => ({ ok: false, status: 400, text: async () => '{"error":{"message":"invalid param, key ' + FAKE + '"}}' });
+        await assert.rejects(runChat(cfg, { system: 's', userText: 'Selam' }, bad), err => err.status === 400 && /invalid param/.test(err.detail) && !err.detail.includes(FAKE));
+        const { bodies, impl } = recorder([ok({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Tamam' } }] })]);
+        await runChat({ ...cfg, baseUrl: 'https://api.groq.com/openai/v1', model: 'llama' }, { system: 's', userText: 'Selam' }, impl);
+        assert.equal(bodies[0].body.reasoning_effort, undefined);
+        assert.equal(bodies[0].body.reasoning_split, undefined);
+        assert.ok(bodies[0].body.max_tokens >= 1500);
+    });
+
+    it('düşünce etiketleri yalnızca konuşulacak metinden çıkarılır', () => {
+        assert.equal(stripThink('<think>a</think>Cevap'), 'Cevap');
+        assert.equal(stripThink('düşünce sonu</think>Cevap'), 'Cevap');
+        assert.equal(stripThink('Cevap<think>yarım kaldı'), 'Cevap');
+        assert.equal(stripThink('<think>sadece düşünce'), '');
+        assert.equal(stripThink('Düz cevap'), 'Düz cevap');
+    });
+});
+
 describe('MiniMax seslendirme rotaları (sahte sağlayıcı, DB gerektirmez)', () => {
     const FAKE = 'test-only-minimax-key-ABCD1234';
     const registerVoiceAssistant = require('../src/routes/voice-assistant');
@@ -164,13 +254,15 @@ describe('MiniMax seslendirme rotaları (sahte sağlayıcı, DB gerektirmez)', (
     let runtime;
     const spoken = [];
     let speakImpl = async (opts, text) => { spoken.push({ opts, text }); return { audio: Buffer.from('ID3-fake'), characters: text.length }; };
+    const chatOk = async () => ({ text: 'Merhaba, size yardımcı olabilirim.', model: 'MiniMax-M3.1-Flash', usage: { input: 1, output: 1 }, toolsUsed: new Set(), refused: false });
+    let chatImpl = chatOk;
     registerVoiceAssistant(fakeApp, {
         pool: { query: async () => ({ rows: [] }) },
         authMiddleware: noop, requireFeature: () => noop, requireAiQuota: () => noop,
         recordAiUsage: async () => {}, resolveAssistantQuestion: async () => ({ ok: true, answer: 'veri' }),
         getLatestSalesPeriod: async () => null, legacyEngineKeySet: false,
         aiSettingsStore: { getRuntime: async () => runtime, getAdminView: async () => ({}), validatePatch: () => ({ patch: {} }), save: async () => [] },
-        runChat: async () => ({ text: 'Merhaba, size yardımcı olabilirim.', model: 'MiniMax-M3.1-Flash', usage: { input: 1, output: 1 }, toolsUsed: new Set(), refused: false }),
+        runChat: (cfg, params) => chatImpl(cfg, params),
         speakMinimax: (opts, text) => speakImpl(opts, text)
     });
     const call = async (key, req) => {
@@ -228,6 +320,38 @@ describe('MiniMax seslendirme rotaları (sahte sağlayıcı, DB gerektirmez)', (
         assert.equal(r.headers['content-type'], 'audio/mpeg');
         assert.equal(spoken[spoken.length - 1].opts.voiceId, 'Chinese (Mandarin)_Mature_Woman');
         assert.equal(spoken[spoken.length - 1].opts.lang, 'zh');
+    });
+
+    it('sağlayıcı hatasında müşteri genel mesajı, yönetici sağlayıcının asıl hatasını görür; anahtar hiçbirinde yok', async () => {
+        runtime = mmRuntime();
+        chatImpl = async () => { throw new ProviderError(400, 'invalid params, tool schema rejected ' + FAKE); };
+        const cust = await call('POST /api/voice/ask', { user: { id: 21, role: 'user' }, voiceText: 'Selam', voiceLang: 'tr' });
+        assert.equal(cust.statusCode, 502);
+        assert.equal(cust.body.error, 'Asistan şu an yanıt veremiyor. Lütfen biraz sonra tekrar deneyin.');
+        const adm = await call('POST /api/voice/ask', { user: { id: 22, role: 'admin' }, voiceText: 'Selam', voiceLang: 'tr' });
+        assert.equal(adm.statusCode, 502);
+        assert.match(adm.body.error, /Yönetici bilgisi: sağlayıcı 400: invalid params, tool schema rejected/);
+        assert.ok(!JSON.stringify(adm.body).includes(FAKE));
+        chatImpl = chatOk;
+    });
+
+    it('bağlantı denemesi araç tanımını da gönderir, boş yanıtı ve sağlayıcı hatasını açıkça bildirir', async () => {
+        runtime = mmRuntime();
+        let seen;
+        chatImpl = async (cfg, params) => { seen = params; return { text: 'OK', model: 'MiniMax-M3.1-Flash', usage: {}, toolsUsed: new Set() }; };
+        const good = await call('POST /api/admin/console/ai-settings/test', { user: { id: 1, role: 'admin' } });
+        assert.equal(good.body.ok, true);
+        assert.equal(seen.tools[0].name, 'query_app_data');
+        chatImpl = async () => ({ text: '', model: 'MiniMax-M3.1-Flash', usage: {}, toolsUsed: new Set() });
+        const empty = await call('POST /api/admin/console/ai-settings/test', { user: { id: 1, role: 'admin' } });
+        assert.equal(empty.body.ok, false);
+        assert.match(empty.body.error, /boş yanıt/);
+        chatImpl = async () => { throw new ProviderError(401, 'MiniMax 1004: authorization failed ' + FAKE); };
+        const bad = await call('POST /api/admin/console/ai-settings/test', { user: { id: 1, role: 'admin' } });
+        assert.equal(bad.body.ok, false);
+        assert.match(bad.body.error, /Sağlayıcı 401 döndü: MiniMax 1004: authorization failed/);
+        assert.ok(!JSON.stringify(bad.body).includes(FAKE));
+        chatImpl = chatOk;
     });
 });
 

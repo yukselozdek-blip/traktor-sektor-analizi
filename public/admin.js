@@ -1700,6 +1700,24 @@
     var AI_MM_LANGS = [['tr', 'Türkçe'], ['en', 'İngilizce'], ['zh', 'Çince']];
     var AI_MM_REGIONS = [['global', 'Uluslararası (api.minimax.io)'], ['china', 'Çin (api.minimaxi.com)']];
 
+    // OpenAI ses seçenekleri seçiliyken anahtar çalışmayacak gibi görünüyorsa yöneticiyi uyarır (kayıtlı ayarlara göre).
+    function aiVoiceWarnText(s, stt, tts) {
+        if (stt !== 'openai' && tts !== 'openai') return '';
+        if (s.voice_key_same_as_main) return 'OpenAI ses anahtarı, ana sağlayıcının anahtarıyla aynı. Ana sağlayıcınız OpenAI olmadığı için bu anahtar OpenAI ses seçeneklerinde çalışmaz. Gerçek bir OpenAI anahtarı girin ya da Tarayıcı seçeneğine dönün.';
+        if (s.provider !== 'openai' && !s.voice_api_key_set) return 'OpenAI ses seçenekleri için OpenAI ses anahtarı gerekir. Anahtar girilmezse müşteriler tarayıcının kendi konuşma tanımasını ve sesini kullanır.';
+        return '';
+    }
+    var aiSavedView = {};
+    function aiVoiceWarnRefresh() {
+        var out = document.getElementById('ai_voice_warn');
+        var stt = document.getElementById('ai_stt');
+        var tts = document.getElementById('ai_tts');
+        if (!out || !stt || !tts) return;
+        var text = aiVoiceWarnText(aiSavedView, stt.value, tts.value);
+        out.textContent = text;
+        out.hidden = !text;
+    }
+
     function aiMinimaxHtml(s, cat) {
         var models = arr(cat.minimax_tts_models).map(function (m) { return [m, AI_MM_MODEL_LABELS[m] || m]; });
         var voices = cat.minimax_voices || {};
@@ -1754,6 +1772,8 @@
     function renderAiForm() {
         var d = state.ai || {};
         var s = d.settings || {};
+        aiSavedView = s;
+        var voiceWarn = aiVoiceWarnText(s, s.stt_mode, s.tts_mode);
         var cat = d.catalog || {};
         var prov = aiProvider(s.provider);
         var providerOpts = arr(cat.providers).map(function (p) { return [p.key, p.label]; });
@@ -1786,13 +1806,14 @@
             '<div class="field wide field-check"><label class="check-label" for="ai_web"><input type="checkbox" id="ai_web" name="web_search"' + (s.web_search ? ' checked' : '') + '> <span>Güncel dünya bilgisi için web aramasını kullan</span></label>' +
             '<p class="field-help">OpenAI, Claude ve Gemini destekler. Sağlayıcı arama başına ayrıca ücret alabilir.</p></div>' +
             '<h3 class="wide">Ses</h3>' +
-            '<div class="field"><label for="ai_stt">Konuşmayı yazıya çevirme</label><select id="ai_stt" name="stt_mode">' + selectOptions(AI_STT_OPTIONS, s.stt_mode) + '</select></div>' +
+            '<div class="field"><label for="ai_stt">Konuşmayı yazıya çevirme</label><select id="ai_stt" name="stt_mode" data-change="ai-stt">' + selectOptions(AI_STT_OPTIONS, s.stt_mode) + '</select></div>' +
             '<div class="field"><label for="ai_tts">Cevabı sesli okuma</label><select id="ai_tts" name="tts_mode" data-change="ai-tts">' + selectOptions(AI_TTS_OPTIONS, s.tts_mode) + '</select></div>' +
             '<div class="field"><label for="ai_voice">OpenAI ses tonu</label><select id="ai_voice" name="tts_voice">' + selectOptions(voiceOpts, s.tts_voice) + '</select></div>' +
             '<div class="field"><label for="ai_vkey">OpenAI ses anahtarı (isteğe bağlı)</label><p>' + aiKeyStatus(s.voice_api_key_set, s.voice_api_key_masked, s.voice_api_key_unreadable) + '</p>' +
             '<input id="ai_vkey" name="voice_api_key" type="password" maxlength="400" value="" placeholder="sk-..." autocomplete="new-password" spellcheck="false" aria-describedby="ai_vkey_h">' +
             '<p class="field-help" id="ai_vkey_h">OpenAI ses seçenekleri için gerekir. Sağlayıcı OpenAI ise ana anahtar kullanılır.</p>' +
             (s.voice_api_key_set ? '<label class="check-label" for="ai_vkey_clear"><input type="checkbox" id="ai_vkey_clear" name="clear_voice_api_key"> <span>Kayıtlı ses anahtarını sil</span></label>' : '') + '</div>' +
+            '<p class="wide callout callout-warn" id="ai_voice_warn" role="status"' + (voiceWarn ? '' : ' hidden') + '>' + escapeHtml(voiceWarn) + '</p>' +
             aiMinimaxHtml(s, cat) +
             '<h3 class="wide">Kullanım ve üslup</h3>' +
             '<div class="field"><label for="ai_limit">Kullanıcı başına günlük soru sınırı</label><input id="ai_limit" name="daily_limit" type="number" min="0" max="10000" step="1" inputmode="numeric" value="' + escapeHtml(s.daily_limit) + '" aria-describedby="ai_limit_h">' +
@@ -1821,7 +1842,9 @@
     CHANGES['ai-tts'] = function (sel) {
         var wrap = document.getElementById('ai_mm_wrap');
         if (wrap) wrap.hidden = sel.value !== 'minimax';
+        aiVoiceWarnRefresh();
     };
+    CHANGES['ai-stt'] = function () { aiVoiceWarnRefresh(); };
 
     FORMS.aiSettings = async function (form) {
         var val = function (n) { var el = form.querySelector('[name="' + n + '"]'); return el ? String(el.value).trim() : ''; };
