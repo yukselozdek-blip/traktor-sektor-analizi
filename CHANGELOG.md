@@ -2,6 +2,12 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 12 Aralık 2026 — Küre masaüstünde de açılış sayfası
+- Uygulama her cihazda konuşma küresiyle açılır: masaüstünde de kenar çubuğu ve üst çubuk olmadan tam ekran, ortada yalnız küre. Sol üstteki küçük düğme uygulamanın geri kalanına götürür (masaüstünde Marka Merkezi ya da yöneticide genel pano, telefonda Özet).
+- Eski sekmede ya da yer iminde kalan `#/brand-hub`, `#/dashboard` veya `#/mobile` adresi küreyi atlatmaz; başka bir sayfanın adresiyle (ör. ödeme dönüşü, yenileme) gelinirse o sayfa açılır. Sesli asistan paketi olmayan kullanıcı açılışta ana sayfaya gider.
+- Firefox gibi tarayıcısında konuşma tanıma olmayanlar için: OpenAI ses anahtarı yoksa ve Gemini anahtarı varsa kayıt sunucuda Gemini ile yazıya çevrilir (`transcribeGemini`, düşünmesi kapalı `gemini-2.5-flash`). Kayıt konuşma bitince kendiliğinden durur (ses düştükten ~1,3 sn sonra); kürenin kıpırdaması mikrofon düzeyinden gelir.
+- Testler: `tests/gemini-chat.test.js` (Gemini ile yazıya çevirme), `tests/voice-assistant.test.js` (Gemini'ye düşen sunucu tanıması).
+
 ### 12 Aralık 2026 — Açılışta canlı konuşma küresi, akıcı ses
 - Telefonda ve ana ekrana eklenmiş uygulamada açılış sayfası sesli asistan: ekranın ortasında yalnız bir konuşma küresi ve altında kısa durum yazısı. Sol üstte uygulamanın geri kalanına (Özet ve menü) götüren küçük bir düğme var. Sesli asistan paketi olmayan kullanıcı açılışta Özet'e gider. Masaüstünün açılış sayfası değişmedi.
 - Küre bulut gibi dönen ışıklardan oluşur ve sese tepki verir: konuşurken sesin düzeyine göre büyüyüp parlar (Android ve masaüstünde gerçek ses düzeyi, iPhone'da ve tarayıcı sesinde konuşma ritmi ve kelime sınırları), dinlerken sözleriniz tanındıkça kıpırdar, düşünürken mora döner ve hızlanır. Azaltılmış hareket tercihinde animasyon yok.

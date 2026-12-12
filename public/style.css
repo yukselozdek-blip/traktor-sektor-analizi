@@ -14718,3 +14718,18 @@ body.is-brand-banner .be-kpi-grid {
 .is-call .voice-call__status.is-alert { color: #fbbf24; }
 .is-call .voice-call__stage { gap: 34px; }
 .is-call .voice-call__end { width: 52px; height: 52px; font-size: 20px; background: rgba(239, 68, 68, .9); }
+
+/* Açılış sayfası her cihazda tam ekran: kenar çubuğu, üst çubuk ve menüler kürenin arkasında kalır.
+   Masaüstünde küre biraz daha büyük; menü düğmesi uygulamanın geri kalanına götürür. */
+.voice-page.is-call {
+    position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 3500;
+    height: 100vh; height: 100dvh; min-height: 0; max-width: none; margin: 0;
+    border: none; border-radius: 0; box-shadow: none;
+    padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+body.is-voice-call { overflow: hidden; }
+@media (min-width: 768px) {
+    .voice-page.is-call .voice-orb { width: min(42vh, 340px); }
+    .voice-page.is-call .voice-call__menu { top: 20px; left: 22px; width: 48px; height: 48px; }
+    .voice-page.is-call .voice-call__menu:hover { background: rgba(148, 163, 184, .18); color: #e2e8f0; }
+}

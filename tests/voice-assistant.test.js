@@ -253,6 +253,7 @@ describe('MiniMax seslendirme rotaları (sahte sağlayıcı, DB gerektirmez)', (
     const noop = (req, res, next) => next();
     let runtime;
     const spoken = [];
+    const heard = [];
     let speakImpl = async (opts, text) => { spoken.push({ opts, text }); return { audio: Buffer.from('ID3-fake'), characters: text.length }; };
     const chatOk = async () => ({ text: 'Merhaba, size yardımcı olabilirim.', model: 'MiniMax-M3.1-Flash', usage: { input: 1, output: 1 }, toolsUsed: new Set(), refused: false });
     let chatImpl = chatOk;
@@ -263,7 +264,8 @@ describe('MiniMax seslendirme rotaları (sahte sağlayıcı, DB gerektirmez)', (
         getLatestSalesPeriod: async () => null, legacyEngineKeySet: false,
         aiSettingsStore: { getRuntime: async () => runtime, getAdminView: async () => ({}), validatePatch: () => ({ patch: {} }), save: async () => [] },
         runChat: (cfg, params) => chatImpl(cfg, params),
-        speakMinimax: (opts, text) => speakImpl(opts, text)
+        speakMinimax: (opts, text) => speakImpl(opts, text),
+        transcribeGemini: async (opts, audio, mime, lang) => { heard.push({ opts, audio: audio.toString(), mime, lang }); return 'Kim önde?'; }
     });
     const call = async (key, req) => {
         const res = { statusCode: 200, headers: {}, body: undefined,
@@ -299,6 +301,24 @@ describe('MiniMax seslendirme rotaları (sahte sağlayıcı, DB gerektirmez)', (
         assert.equal(last.text, 'Merhaba, size yardımcı olabilirim.');
         // Başka kullanıcı bu cevabı seslendiremez.
         assert.equal((await call('POST /api/voice/speak', { user: { id: 8 }, body: { answer_id: id } })).statusCode, 404);
+    });
+
+    it('OpenAI ses anahtarı yokken Gemini anahtarı varsa konuşma sunucuda Gemini ile yazıya çevrilir', async () => {
+        runtime = { ...mmRuntime(), geminiTts: { key: 'test-only-gemini-key-QRST', model: 'm', voice: 'Sulafat', pace: 'normal', style: '' } };
+        const cfg = await call('GET /api/voice/config', { user: { id: 7 } });
+        assert.equal(cfg.body.stt, 'server');
+        assert.ok(!JSON.stringify(cfg.body).includes('test-only-gemini-key'));
+        const tr = await call('POST /api/voice/transcribe', { user: { id: 7 }, voiceAudio: Buffer.from('ses'), voiceMime: 'audio/ogg', voiceLang: 'tr' });
+        assert.equal(tr.statusCode, 200, JSON.stringify(tr.body));
+        assert.equal(tr.body.text, 'Kim önde?');
+        const last = heard[heard.length - 1];
+        assert.equal(last.opts.key, 'test-only-gemini-key-QRST');
+        assert.equal(last.audio, 'ses');
+        assert.equal(last.mime, 'audio/ogg');
+        // Ne OpenAI ne Gemini anahtarı varsa sunucu tanıması kapalıdır.
+        runtime = mmRuntime();
+        assert.equal((await call('GET /api/voice/config', { user: { id: 7 } })).body.stt, 'browser');
+        assert.equal((await call('POST /api/voice/transcribe', { user: { id: 7 }, voiceAudio: Buffer.from('ses'), voiceMime: 'audio/ogg', voiceLang: 'tr' })).statusCode, 409);
     });
 
     it('cevap parçalara bölünür, ilk parça cevapla birlikte hazırlanır ve parça parça seslendirilir', async () => {

@@ -3,7 +3,7 @@
 // son turda araç kapatma, boş yanıt sebebi ve güvenlik filtresi davranışı.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { runChat, geminiThinkingConfig, ProviderError } = require('../src/lib/ai-providers');
+const { runChat, geminiThinkingConfig, transcribeGemini, ProviderError } = require('../src/lib/ai-providers');
 
 const FAKE = 'test-only-gemini-key-WXYZ4321';
 const cfg = { provider: 'gemini', model: 'gemini-2.5-pro', apiKey: FAKE };
@@ -89,5 +89,21 @@ describe('Gemini sohbet çağrısı (sahte yanıtlar, ağ yok)', () => {
         const other = recorder([fail(400, '{"error":{"message":"API key not valid ' + FAKE + '"}}'), textReply('x')]);
         await assert.rejects(runChat(cfg, { system: 's', userText: 'Selam' }, other.impl), err => err.status === 400 && /API key not valid/.test(err.detail) && !err.detail.includes(FAKE));
         assert.equal(other.bodies.length, 1);
+    });
+
+    it('Gemini konuşmayı yazıya çevirir: ses satır içi gider, düşünme kapalı, anahtar adreste değil başlıkta', async () => {
+        const r = recorder([textReply(' Geçen ay en çok hangi marka sattı? ')]);
+        const text = await transcribeGemini({ key: FAKE }, Buffer.from('OggS-fake'), 'audio/ogg;codecs=opus', 'tr', r.impl);
+        assert.equal(text, 'Geçen ay en çok hangi marka sattı?');
+        const { url, body, headers } = r.bodies[0];
+        assert.ok(/gemini-2\.5-flash:generateContent$/.test(url));
+        assert.ok(!url.includes(FAKE));
+        assert.equal(headers['x-goog-api-key'], FAKE);
+        const inline = body.contents[0].parts[0].inline_data;
+        assert.equal(inline.mime_type, 'audio/ogg');
+        assert.equal(Buffer.from(inline.data, 'base64').toString(), 'OggS-fake');
+        assert.ok(/Turkish/.test(body.contents[0].parts[1].text));
+        assert.deepEqual(body.generationConfig.thinkingConfig, { thinkingBudget: 0 });
+        await assert.rejects(transcribeGemini({ key: FAKE }, Buffer.alloc(0), 'audio/ogg', 'tr', r.impl), ProviderError);
     });
 });

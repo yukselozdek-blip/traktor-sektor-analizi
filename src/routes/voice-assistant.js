@@ -65,6 +65,10 @@ module.exports = function registerVoiceAssistant(app, ctx) {
     const runChat = ctx.runChat || providers.runChat;
     const speakMinimax = ctx.speakMinimax || providers.speakMinimax;
     const speakGemini = ctx.speakGemini || providers.speakGemini;
+    const transcribeGemini = ctx.transcribeGemini || providers.transcribeGemini;
+    // Sunucuda konuşma tanıma: OpenAI seçiliyse o; değilse Gemini anahtarı varsa Gemini (tarayıcısında tanıma olmayanlar için).
+    const sttEngine = cfg => (!cfg || !cfg.configured) ? null
+        : (cfg.sttMode === 'openai' ? 'openai' : (cfg.geminiTts && cfg.geminiTts.key ? 'gemini' : null));
     const lexicon = ctx.pronunciationStore || createPronunciationStore(pool);
 
     // Okunacak metin: Türkçede sayılar/birimler/kısaltmalar yazıya, marka ve model adları sözlükteki okunuşa çevrilir.
@@ -184,7 +188,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             res.json({
                 ok: true,
                 mode: cfg.configured ? 'ai' : 'basic',
-                stt: cfg.configured && cfg.sttMode === 'openai' ? 'server' : 'browser',
+                stt: sttEngine(cfg) ? 'server' : 'browser',
                 tts: cfg.configured && SERVER_TTS.includes(cfg.ttsMode) ? 'server' : 'browser',
                 web_search: !!(cfg.configured && cfg.webSearch),
                 max_chars: MAX_TEXT_CHARS
@@ -273,8 +277,11 @@ module.exports = function registerVoiceAssistant(app, ctx) {
     app.post('/api/voice/transcribe', authMiddleware, featureGate(), validateVoiceAudio, audioLimiter, async (req, res) => {
         try {
             const cfg = await store.getRuntime();
-            if (!cfg.configured || cfg.sttMode !== 'openai') return res.status(409).json({ ok: false, error: 'Sunucu tarafı konuşma tanıma kapalı' });
-            const text = await providers.transcribe(cfg.voiceKey, req.voiceAudio, req.voiceMime, req.voiceLang);
+            const engine = sttEngine(cfg);
+            if (!engine) return res.status(409).json({ ok: false, error: 'Sunucu tarafı konuşma tanıma kapalı' });
+            const text = engine === 'openai'
+                ? await providers.transcribe(cfg.voiceKey, req.voiceAudio, req.voiceMime, req.voiceLang)
+                : await transcribeGemini({ key: cfg.geminiTts.key }, req.voiceAudio, req.voiceMime, req.voiceLang);
             res.json({ ok: true, text: text.slice(0, MAX_TEXT_CHARS) });
         } catch (err) {
             if (err instanceof providers.ProviderError) {
