@@ -2,6 +2,16 @@
 
 ## Aralık 2026 — aylık TÜİK verisi aktarımı
 
+### 12 Aralık 2026 — Yüklenmiş ayın korunması, kayıt kayıt düzeltme ve geri alma
+- Daha önce yüklenmiş bir ay (panelden ya da eski toplu içe aktarmadan gelmiş olsun) normal yükleme yolundan ikinci kez yazılamaz: önizleme kırmızı uyarıyla "zaten yüklü" der, normal "Onayla ve yaz" düğmesi gizlenir, sunucu da `409 month_exists` ile reddeder. Aynı dosyanın daha önce yüklendiği de gösterilir.
+- Ayı tamamen yeniden yükleme ayrı ve ileri düzey bir yol: en az 10 karakterlik gerekçe, "anladım" onayı ve ay adının elle yazılması (ör. KASIM 2021) gerekir (`commit?mode=replace&reason=…&confirm=…`). Gerekçe ve tür yükleme geçmişinde ve denetim kaydında (`tuik.import.replace`) görünür.
+- Yeni "Yüklenmiş ayı düzelt" sekmesi (`#/tuik/duzelt`): ay seçilir, il/marka/tip ile kayıt aranır, tek kayıt düzeltilir (il, marka, tip, model yılı, motor hacmi, renk, adet) ya da kaldırılır. Her işlemde gerekçe zorunlu; marka ve tip katalogla doğrulanır, bilinmeyen tipte benzerleri önerilir. Kayıt bu arada değiştiyse işlem reddedilir ve liste yenilenir.
+- Her düzeltme `tuik_corrections` tablosunda eski satırın tamamı, yeni değerler, değişen alanlar, ay toplamının önceki ve sonraki hali, yapan ve zamanla saklanır; denetim kaydına `tuik.correction.update/delete/undo` olarak yazılır. Düzeltmeler "Geri al" ile sondan başa geri alınır; kaldırılan kayıt aynı kimlikle geri gelir.
+- Her düzeltmede ayın TÜİK kaynaklı satış kayıtları `tuik_veri`den tek işlemde yeniden kurulur ve iki tablonun toplamı karşılaştırılır; tutmazsa hiçbir değişiklik kalmaz. TÜİK dışı kaynaklara dokunulmaz, yanıt önbelleği temizlenir. Ayın son kaydı kaldırılamaz.
+- Ay yeniden yüklendiğinde ya da `import-tuik.js` ile toplu içe aktarma yapıldığında o aydaki açık düzeltmeler "ay yeniden yüklendi" olarak kapanır ve artık geri alınamaz.
+- Migration `017_tuik_corrections.sql` (`tuik_corrections`; `tuik_imports`a `mode` ve `reason`). Uçlar: `GET /api/admin/console/tuik/months`, `/rows`, `/corrections`; `POST /rows/:id/correct`, `/rows/:id/delete`, `/corrections/:id/undo` (hepsi `requireSuperuser`).
+- Testler: `tests/tuik-corrections.test.js` (DB'siz doğrulama) ve `tests/tuik-import-api.test.js` içinde engelleme, gerekçeli yeniden yükleme, düzeltme, kaldırma, sıra kontrollü geri alma, yetki ve yeniden yüklemenin düzeltmeleri kapatması.
+
 ### 12 Aralık 2026 — Yönetim panelinden aylık TÜİK traktör tescil dosyası yükleme
 - Yönetim panelinde yalnızca süper yöneticinin gördüğü "TÜİK Verisi" sayfası: TÜİK'in aylık tescil dosyası (xlsx, xls, csv/tsv veya metin) seçilir, önce hiçbir şey yazmadan önizlenir, onaylanınca tek işlemde yazılır. Uçlar `/api/admin/console/tuik/*` (status, preview, commit, catalog, rules); hepsi `requireSuperuser`.
 - Dosya okuma (`src/lib/tuik-monthly.js`): sütunlar sırasına göre değil başlık adına göre bulunur (YIL, AY, İL KODU, İL ADI, TAŞIT CİNSİ, MARKA, TİP, YAKIT TÜRÜ, KULLANIM AMACI, MODEL YILI, MOTOR SİLİNDİR HACMİ, RENK, SAYI ve eş anlamlıları), Türkçe harf ve büyük/küçük harf farkları giderilir, UTF-8 ve Windows-1254 metin dosyaları okunur, başlık satırı ilk 40 satırda aranır. Satır bazında hata (satır numarasıyla), il kodu ve il adı tutarlılığı, gelecekteki ay, başlıktaki dönemle uyuşmazlık, TOPLAM satırıyla kontrol, birden fazla ay, tekrarlanan satır ve bilinmeyen sütun uyarıları.

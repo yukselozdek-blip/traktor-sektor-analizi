@@ -12,6 +12,7 @@ const TUIK_SOURCES = ['TuikRapor_Excel', DATA_SOURCE];
 // aynı gruptaki adlardan tabloda hangisi varsa o kullanılır.
 const BRAND_TABLE_GROUPS = [['CASE', 'CASEIH'], ['DEUTZ', 'DEUTZFAHR']];
 const ANOMALY_RATIO = 0.6;
+const REASON_MIN_REPLACE = 10;
 
 function periodKey(y, m) { return y * 100 + m; }
 function prevPeriod(y, m) { return m === 1 ? { year: y - 1, month: 12 } : { year: y, month: m - 1 }; }
@@ -81,6 +82,7 @@ async function analyze(db, buf, { fileName, now, xlsxLib } = {}) {
     const periods = summary.periods;
 
     const compare = [];
+    summary.existingPeriods = [];
     if (periods.length) {
         const wanted = [];
         for (const p of periods) {
@@ -128,7 +130,7 @@ async function analyze(db, buf, { fileName, now, xlsxLib } = {}) {
             compare.push(entry);
 
             if (existing) {
-                summary.warnings.push(`${p.label} veritabanında zaten var (${existing.rows} satır, ${existing.units} adet). Onaylarsanız bu ayın TÜİK verisi tamamen dosyadakiyle değiştirilecek.`);
+                summary.existingPeriods.push({ year: p.year, month: p.month, label: p.label, rows: existing.rows, units: existing.units });
             }
             if (entry.prev.units && Math.abs(entry.prev.changePct) >= ANOMALY_RATIO * 100) {
                 summary.warnings.push(`${p.label} toplamı önceki aya göre %${entry.prev.changePct} değişmiş (${entry.prev.units} → ${p.units}). Dosyanın tam ay olduğunu kontrol edin.`);
@@ -154,6 +156,14 @@ async function analyze(db, buf, { fileName, now, xlsxLib } = {}) {
         }
     }
     summary.compare = compare;
+    // Aynı dosya daha önce yüklenmiş mi?
+    const sameFile = await db.query(
+        `SELECT id, created_at FROM tuik_imports WHERE file_sha256 = $1 ORDER BY id DESC LIMIT 1`, [summary.file.sha256]);
+    if (sameFile.rows[0]) {
+        summary.sameFileImport = { id: sameFile.rows[0].id, created_at: sameFile.rows[0].created_at };
+    }
+    summary.blocked = summary.existingPeriods.length > 0;
+    summary.replaceConfirmText = periods.map(p => T.trUpper(p.label)).join(', ');
     summary.unmatchedRows = records.filter(r => r.brandStatus === 'unmatched' || r.modelStatus === 'unmatched').length;
     summary.unmatchedUnits = records.filter(r => r.brandStatus === 'unmatched' || r.modelStatus === 'unmatched').reduce((s, r) => s + r.count, 0);
     return { summary, records };
@@ -202,10 +212,58 @@ async function brandIdResolver(db) {
     };
 }
 
+// Verilen ayların TÜİK kaynaklı sales_data satırlarını tuik_veri'den yeniden kurar (import-tuik.js ile aynı gruplama).
+// Teknik bilgi kayıttaki marka + tip adıyla katalogdan alınır. İşlem içinde çağrılmalıdır.
+async function rebuildMonthSales(client, periodKeys, catalog) {
+    const cat = catalog || await loadCatalog(client);
+    await client.query(
+        `DELETE FROM sales_data WHERE (year * 100 + month) = ANY($1::int[]) AND data_source = ANY($2::text[])`,
+        [periodKeys, TUIK_SOURCES]);
+    const rows = (await client.query(
+        `SELECT marka, tuik_model_adi, tescil_yil, tescil_ay, sehir_kodu, model_yili, satis_adet
+         FROM tuik_veri WHERE (tescil_yil * 100 + tescil_ay) = ANY($1::int[])`, [periodKeys])).rows;
+    const brands = await brandIdResolver(client);
+    const prov = await client.query('SELECT id, plate_code FROM provinces');
+    const provByCode = new Map(prov.rows.map(p => [parseInt(p.plate_code, 10), p.id]));
+    const buckets = new Map();
+    let units = 0;
+    for (const r of rows) {
+        const qty = Number(r.satis_adet) || 0;
+        if (!r.marka || qty <= 0) continue;
+        const brandId = await brands.get(r.marka);
+        const hit = T.findModel(cat, T.keyOf(r.marka), r.tuik_model_adi || '');
+        const a = deriveSalesAttrs(hit.entry ? hit.entry.teknik : null);
+        const provinceId = provByCode.get(Number(r.sehir_kodu)) || null;
+        const modelYear = r.model_yili || null;
+        const k = [brandId, provinceId || 0, r.tescil_yil, r.tescil_ay, a.category, a.cabinType, a.driveType, a.hpRange || 'N/A', a.gearConfig, modelYear || 0].join('|');
+        const b = buckets.get(k) || { brandId, provinceId, year: r.tescil_yil, month: r.tescil_ay, quantity: 0, ...a, modelYear };
+        b.quantity += qty;
+        units += qty;
+        buckets.set(k, b);
+    }
+    const salesRows = [...buckets.values()];
+    await batchInsert(client,
+        `INSERT INTO sales_data (brand_id, province_id, year, month, quantity, category, cabin_type, drive_type, hp_range, gear_config, model_year, data_source)
+         SELECT u.*, '${DATA_SOURCE}' FROM unnest($1::int[], $2::int[], $3::int[], $4::int[], $5::int[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::int[]) AS u`,
+        [
+            { get: x => x.brandId }, { get: x => x.provinceId }, { get: x => x.year }, { get: x => x.month }, { get: x => x.quantity },
+            { get: x => x.category }, { get: x => x.cabinType }, { get: x => String(x.driveType).slice(0, 10) }, { get: x => x.hpRange },
+            { get: x => String(x.gearConfig).slice(0, 20) }, { get: x => x.modelYear || null }
+        ], salesRows);
+    return { salesRows: salesRows.length, units, newBrands: brands.created };
+}
+
 // Önizlemesi gösterilen dosyayı tek işlemde yazar.
 //   expect: { sha256, importedUnits, unmatchedCount } — önizlemede görülenle aynı olmalı
 //   allowUnmatched: eşleşmeyen tipleri (teknik bilgisiz) yine de yaz
-async function commit(pool, buf, { fileName, user, ip, expect = {}, allowUnmatched = false, now, xlsxLib, onCommitted } = {}) {
+//   mode: 'new' (varsayılan; veritabanında olan bir ay varsa reddedilir) veya 'replace' (ayı tamamen yeniden yükle;
+//         gerekçe ve ayın adının yazılarak onaylanması zorunlu)
+async function commit(pool, buf, { fileName, user, ip, expect = {}, allowUnmatched = false, mode = 'new', reason, confirm, now, xlsxLib, onCommitted } = {}) {
+    if (!['new', 'replace'].includes(mode)) throw T.userError('Geçersiz yükleme türü.', 400);
+    const replaceReason = T.cleanText(reason).slice(0, 500);
+    if (mode === 'replace' && replaceReason.length < REASON_MIN_REPLACE) {
+        throw T.userError(`Ayı yeniden yüklemek için en az ${REASON_MIN_REPLACE} karakterlik bir gerekçe yazın.`, 400);
+    }
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -225,23 +283,34 @@ async function commit(pool, buf, { fileName, user, ip, expect = {}, allowUnmatch
         if (summary.unmatchedCount && !allowUnmatched) {
             throw T.userError('Eşleşmeyen marka/tip var. Eşleştirin veya "eşleşmeyenleri de aktar" seçeneğini işaretleyin.', 409, { summary });
         }
+        if (summary.existingPeriods.length && mode !== 'replace') {
+            throw T.userError(`${summary.existingPeriods.map(p => p.label).join(', ')} zaten yüklü. Aynı ay ikinci kez yüklenemez. `
+                + 'Hatalı kayıtları "Yüklenmiş ayı düzelt" bölümünden tek tek düzeltebilirsiniz.', 409, { summary, code: 'month_exists' });
+        }
+        if (mode === 'replace' && T.keyOf(confirm) !== T.keyOf(summary.replaceConfirmText)) {
+            throw T.userError(`Onay metni eşleşmedi. Kutuya tam olarak "${summary.replaceConfirmText}" yazın.`, 400);
+        }
+        const replacing = mode === 'replace' && summary.existingPeriods.length > 0;
 
         const periodKeys = summary.periods.map(p => periodKey(p.year, p.month));
         const replaced = await client.query(
             `DELETE FROM tuik_veri WHERE (tescil_yil * 100 + tescil_ay) = ANY($1::int[]) RETURNING satis_adet`, [periodKeys]);
         const replacedUnits = replaced.rows.reduce((s, r) => s + (Number(r.satis_adet) || 0), 0);
+        // Değiştirilen aydaki açık düzeltmeler artık geri alınamaz
         await client.query(
-            `DELETE FROM sales_data WHERE (year * 100 + month) = ANY($1::int[]) AND data_source = ANY($2::text[])`,
-            [periodKeys, TUIK_SOURCES]);
+            `UPDATE tuik_corrections SET closed_at = NOW(), closed_reason = 'replaced', closed_by = $2
+             WHERE (year * 100 + month) = ANY($1::int[]) AND closed_at IS NULL`,
+            [periodKeys, user && user.id != null ? Number(user.id) : null]);
 
         const imp = await client.query(
             `INSERT INTO tuik_imports (file_name, file_sha256, file_size, periods, row_count, total_units, excluded_rows, excluded_units,
-                                       unmatched_rows, unmatched_units, replaced_rows, replaced_units, warnings, summary, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id, created_at`,
+                                       unmatched_rows, unmatched_units, replaced_rows, replaced_units, warnings, summary, created_by, mode, reason)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id, created_at`,
             [summary.file.name || null, summary.file.sha256, summary.file.size, JSON.stringify(summary.periods.map(p => ({ year: p.year, month: p.month, rows: p.rows, units: p.units }))),
                 summary.totals.importedRows, summary.totals.importedUnits, summary.totals.excludedRows, summary.totals.excludedUnits,
                 summary.unmatchedRows, summary.unmatchedUnits, replaced.rowCount, replacedUnits,
-                JSON.stringify(summary.warnings), JSON.stringify(compactSummary(summary)), user && user.id != null ? Number(user.id) : null]
+                JSON.stringify(summary.warnings), JSON.stringify(compactSummary(summary)), user && user.id != null ? Number(user.id) : null,
+                replacing ? 'replace' : 'new', replacing ? replaceReason : null]
         );
         const importId = imp.rows[0].id;
 
@@ -257,30 +326,8 @@ async function commit(pool, buf, { fileName, user, ip, expect = {}, allowUnmatch
                 { get: r => r.brandRaw }, { get: r => r.modelRaw }, { get: r => r.modelYearRaw || null }
             ], records);
 
-        // Panolar için sales_data (import-tuik.js ile aynı gruplama)
-        const brands = await brandIdResolver(client);
-        const prov = await client.query('SELECT id, plate_code FROM provinces');
-        const provByCode = new Map(prov.rows.map(p => [parseInt(p.plate_code, 10), p.id]));
-        const buckets = new Map();
-        for (const r of records) {
-            const brandId = await brands.get(r.brand);
-            const a = deriveSalesAttrs(r.teknik);
-            const provinceId = provByCode.get(r.provinceCode) || null;
-            const k = [brandId, provinceId || 0, r.year, r.month, a.category, a.cabinType, a.driveType, a.hpRange || 'N/A', a.gearConfig, r.modelYear || 0].join('|');
-            const b = buckets.get(k) || { brandId, provinceId, year: r.year, month: r.month, quantity: 0, ...a, modelYear: r.modelYear };
-            b.quantity += r.count;
-            buckets.set(k, b);
-        }
-        const salesRows = [...buckets.values()];
-        await batchInsert(client,
-            `INSERT INTO sales_data (brand_id, province_id, year, month, quantity, category, cabin_type, drive_type, hp_range, gear_config, model_year, data_source)
-             SELECT u.*, '${DATA_SOURCE}' FROM unnest($1::int[], $2::int[], $3::int[], $4::int[], $5::int[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::int[]) AS u`,
-            [
-                { get: s => s.brandId }, { get: s => s.provinceId }, { get: s => s.year }, { get: s => s.month }, { get: s => s.quantity },
-                { get: s => s.category }, { get: s => s.cabinType }, { get: s => String(s.driveType).slice(0, 10) }, { get: s => s.hpRange },
-                { get: s => String(s.gearConfig).slice(0, 20) }, { get: s => s.modelYear || null }
-            ], salesRows);
-
+        // Panolar için sales_data: ayın tuik_veri satırlarından yeniden kurulur (düzeltmelerle aynı yol)
+        const sales = await rebuildMonthSales(client, periodKeys);
         // Yazılanı geri okuyup doğrula: toplamlar dosyayla birebir aynı olmalı
         const check = await client.query(
             `SELECT (SELECT COALESCE(SUM(satis_adet), 0) FROM tuik_veri WHERE import_id = $1)::bigint AS tuik_units,
@@ -292,7 +339,7 @@ async function commit(pool, buf, { fileName, user, ip, expect = {}, allowUnmatch
             throw new Error(`Doğrulama başarısız: beklenen ${summary.totals.importedRows} satır/${summary.totals.importedUnits} adet, yazılan ${c.tuik_rows}/${c.tuik_units}, satış tablosu ${c.sales_units}`);
         }
 
-        await client.query(`UPDATE tuik_imports SET sales_rows = $2 WHERE id = $1`, [importId, salesRows.length]);
+        await client.query(`UPDATE tuik_imports SET sales_rows = $2 WHERE id = $1`, [importId, sales.salesRows]);
         const result = {
             importId,
             periods: summary.periods,
@@ -304,13 +351,15 @@ async function commit(pool, buf, { fileName, user, ip, expect = {}, allowUnmatch
             unmatchedUnits: summary.unmatchedUnits,
             replacedRows: replaced.rowCount,
             replacedUnits,
-            salesRows: salesRows.length,
-            newBrands: brands.created
+            salesRows: sales.salesRows,
+            newBrands: sales.newBrands,
+            mode: replacing ? 'replace' : 'new',
+            reason: replacing ? replaceReason : null
         };
         // Denetim kaydı işlemin parçası: yazılamazsa veri de yazılmaz
         await client.query(
             `INSERT INTO admin_audit_log (actor_user_id, action, target_type, target_id, details, ip_address) VALUES ($1, $2, $3, $4, $5, $6)`,
-            [user && user.id != null ? Number(user.id) : null, 'tuik.import', 'tuik_import', String(importId),
+            [user && user.id != null ? Number(user.id) : null, replacing ? 'tuik.import.replace' : 'tuik.import', 'tuik_import', String(importId),
                 JSON.stringify({ file: summary.file.name, sha256: summary.file.sha256, ...result, periods: summary.periods.map(p => p.label) }),
                 ip ? String(ip).slice(0, 45) : null]);
         await client.query('COMMIT');
@@ -347,7 +396,7 @@ async function status(db) {
                   FROM tuik_veri GROUP BY 1, 2 ORDER BY 1 DESC, 2 DESC LIMIT 1`),
         db.query(`SELECT COUNT(DISTINCT (tescil_yil * 100 + tescil_ay))::int AS months, MIN(tescil_yil * 100 + tescil_ay) AS first FROM tuik_veri`),
         db.query(`SELECT i.id, i.file_name, i.periods, i.row_count, i.total_units, i.excluded_units, i.unmatched_units, i.replaced_rows,
-                         i.replaced_units, i.created_at, u.email AS created_by_email
+                         i.replaced_units, i.mode, i.reason, i.created_at, u.email AS created_by_email
                   FROM tuik_imports i LEFT JOIN users u ON u.id = i.created_by ORDER BY i.id DESC LIMIT 30`),
         db.query(`SELECT (SELECT COUNT(*) FROM tuik_brand_rules)::int AS brand_rules, (SELECT COUNT(*) FROM tuik_model_rules)::int AS model_rules`)
     ]);
@@ -534,6 +583,11 @@ module.exports = {
     saveBrandRule,
     saveModelRule,
     deleteRule,
+    rebuildMonthSales,
+    audit,
+    periodKey,
+    TUIK_SOURCES,
+    REASON_MIN_REPLACE,
     DATA_SOURCE,
     LOCK_KEY
 };

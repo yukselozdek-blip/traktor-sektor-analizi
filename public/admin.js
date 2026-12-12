@@ -2215,7 +2215,15 @@
         return v === null || v === undefined ? '—' : fmtNum(v);
     }
 
-    async function renderTuik(seq) {
+    function tuikTabsHtml(active) {
+        return '<nav class="tabs" aria-label="TÜİK bölümleri">' +
+            '<a class="tab" href="#/tuik"' + (active === 'upload' ? ' aria-current="page"' : '') + '><i class="fas fa-file-arrow-up" aria-hidden="true"></i> Yeni ay yükle</a>' +
+            '<a class="tab" href="#/tuik/duzelt"' + (active === 'fix' ? ' aria-current="page"' : '') + '><i class="fas fa-pen-to-square" aria-hidden="true"></i> Yüklenmiş ayı düzelt</a>' +
+            '</nav>';
+    }
+
+    async function renderTuik(seq, id) {
+        if (id === 'duzelt') return renderTuikFix(seq);
         setTitle('TÜİK Verisi');
         setView(loadingHtml());
         var r = await Promise.all([api('GET', TUIK + '/status'), api('GET', TUIK + '/rules')]);
@@ -2229,9 +2237,11 @@
         var st = tuikSt.status || {};
         var latest = st.latest;
         setView(
+            tuikTabsHtml('upload') +
             '<div class="callout callout-info" role="note"><i class="fas fa-circle-info" aria-hidden="true"></i>' +
             '<p>TÜİK\'in aylık traktör tescil dosyasını (xlsx, xls, csv veya metin) seçin. Önce bir önizleme yapılır ve hiçbir şey yazılmaz. ' +
-            'Onaylarsanız o ayın TÜİK verisi tek işlemde dosyadakiyle değiştirilir; bir hata olursa hiçbir değişiklik kalmaz.</p></div>' +
+            'Onaylarsanız veri tek işlemde yazılır; bir hata olursa hiçbir değişiklik kalmaz. Daha önce yüklenmiş bir ay ikinci kez yüklenemez. ' +
+            'O aydaki hatalı kayıtları "Yüklenmiş ayı düzelt" bölümünden tek tek düzeltebilirsiniz.</p></div>' +
             '<section class="section"><h2>Veritabanındaki durum</h2><div class="kpi-grid">' +
             kpiHtml('Son ay', latest ? latest.label : 'Veri yok', latest ? escapeHtml(fmtNum(latest.units) + ' adet') : '', 'fa-calendar-check') +
             kpiHtml('Ay sayısı', fmtNum(st.monthCount || 0), st.first ? escapeHtml(st.first.label + ' başlangıç') : '', 'fa-layer-group') +
@@ -2254,6 +2264,20 @@
         var errors = arr(s.errors);
         var warnings = arr(s.warnings);
         var out = '<h3>Önizleme: ' + escapeHtml((s.file && s.file.name) || '') + '</h3>';
+        if (s.blocked) {
+            out += '<div class="callout callout-danger" role="alert"><i class="fas fa-ban" aria-hidden="true"></i><div>' +
+                '<p><strong>' + escapeHtml(arr(s.existingPeriods).map(function (p) { return p.label; }).join(', ')) + ' zaten yüklü. Aynı ay ikinci kez yüklenemez.</strong></p>' +
+                '<p>' + escapeHtml(arr(s.existingPeriods).map(function (p) { return p.label + ' için şu an ' + fmtNum(p.rows) + ' kayıt, ' + fmtNum(p.units) + ' adet var.'; }).join(' ')) +
+                ' Bu ayda birkaç hatalı kayıt bulduysanız onları tek tek düzeltin; ayın geri kalanı olduğu gibi kalır.</p>' +
+                '<div class="form-actions">' + arr(s.existingPeriods).map(function (p) {
+                    return '<button type="button" class="btn btn-primary" data-act="tc-goto" data-y="' + escapeHtml(p.year) + '" data-m="' + escapeHtml(p.month) + '">' +
+                        '<i class="fas fa-pen-to-square" aria-hidden="true"></i> ' + escapeHtml(p.label + ' kayıtlarını düzelt') + '</button>';
+                }).join('') + '</div></div></div>';
+        }
+        if (s.sameFileImport) {
+            out += '<div class="callout callout-warn" role="note"><i class="fas fa-copy" aria-hidden="true"></i><p>' +
+                escapeHtml('Bu dosyanın aynısı ' + fmtDateTime(s.sameFileImport.created_at) + ' tarihinde yüklenmiş.') + '</p></div>';
+        }
         out += '<div class="kpi-grid">' +
             kpiHtml('Dönem', arr(s.periods).map(function (p) { return p.label; }).join(', ') || '—',
                 s.titlePeriod ? escapeHtml('Başlıkta: ' + s.titlePeriod.label) : '', 'fa-calendar') +
@@ -2308,7 +2332,7 @@
                 '<p>' + escapeHtml('Bu dosya: ' + fmtNum(c.units) + ' adet. ') +
                 escapeHtml(c.prev.label + ': ' + numOrDash(c.prev.units) + ' adet ') + '(' + pctHtml(c.prev.changePct) + '). ' +
                 escapeHtml(c.yoy.label + ': ' + numOrDash(c.yoy.units) + ' adet ') + '(' + pctHtml(c.yoy.changePct) + ').' +
-                (c.existing ? ' ' + badge('info', 'Veritabanında şu an ' + fmtNum(c.existing.units) + ' adet var, değiştirilecek') : '') + '</p>' +
+                (c.existing ? ' ' + badge('warn', 'Veritabanında şu an ' + fmtNum(c.existing.units) + ' adet kayıtlı') : '') + '</p>' +
                 tableHtml(c.label + ' marka karşılaştırması', ['Marka', 'Bu dosya', 'Şu an kayıtlı', 'Önceki ay', 'Değişim', 'Geçen yıl', 'Değişim'],
                     arr(c.brands).slice(0, 40).map(function (b) {
                         return '<tr><th scope="row">' + escapeHtml(b.brand) + '</th><td>' + fmtNum(b.units) + '</td><td>' + numOrDash(b.existingUnits) + '</td><td>' +
@@ -2318,10 +2342,18 @@
 
         if (s.canCommit && !s.errorCount) {
             var unm = s.unmatchedCount || 0;
-            out += '<div class="form-actions">' +
-                (unm ? '<label class="check-label" for="tuik_allow"><input type="checkbox" id="tuik_allow"> <span>' +
-                    escapeHtml('Tanınmayan ' + fmtNum(s.unmatchedUnits || 0) + ' adedi de olduğu gibi aktar (segment bilgisi eksik kalır)') + '</span></label>' : '') +
-                '<button type="button" class="btn btn-primary" data-act="tuik-commit"><i class="fas fa-database" aria-hidden="true"></i> Onayla ve yaz</button></div>';
+            var allowHtml = unm ? '<label class="check-label" for="tuik_allow"><input type="checkbox" id="tuik_allow"> <span>' +
+                escapeHtml('Tanınmayan ' + fmtNum(s.unmatchedUnits || 0) + ' adedi de olduğu gibi aktar (segment bilgisi eksik kalır)') + '</span></label>' : '';
+            if (s.blocked) {
+                out += '<details class="tuik-advanced"><summary>İleri düzey: ayı tamamen yeniden yükle</summary>' +
+                    '<p>Yalnızca TÜİK o ay için düzeltilmiş yeni bir dosya yayımladıysa kullanın. Ayın şu anki tüm TÜİK kayıtları silinir, yerine bu dosya yazılır ' +
+                    've bu aya yapılmış düzeltmeler kapanır. Bir gerekçe yazmanız ve ayın adını elle yazarak onaylamanız istenir.</p>' +
+                    '<div class="form-actions">' + allowHtml +
+                    '<button type="button" class="btn btn-danger" data-act="tuik-replace"><i class="fas fa-rotate" aria-hidden="true"></i> Ayı yeniden yükle…</button></div></details>';
+            } else {
+                out += '<div class="form-actions">' + allowHtml +
+                    '<button type="button" class="btn btn-primary" data-act="tuik-commit"><i class="fas fa-database" aria-hidden="true"></i> Onayla ve yaz</button></div>';
+            }
         }
         return out;
     }
@@ -2348,11 +2380,12 @@
     function tuikHistoryHtml() {
         var items = arr((tuikSt.status || {}).imports);
         return '<section class="section"><h2>Yükleme geçmişi</h2>' +
-            tableHtml('Yükleme geçmişi', ['Tarih', 'Dönem', 'Dosya', 'Aktarılan', 'Hariç', 'Tanınmayan', 'Değiştirilen', 'Yükleyen'], items.length ? items.map(function (x) {
+            tableHtml('Yükleme geçmişi', ['Tarih', 'Dönem', 'Tür', 'Dosya', 'Aktarılan', 'Hariç', 'Tanınmayan', 'Silinen eski veri', 'Yükleyen'], items.length ? items.map(function (x) {
                 return '<tr><td>' + escapeHtml(fmtDateTime(x.created_at)) + '</td><th scope="row">' + escapeHtml(arr(x.periods).map(function (p) { return p.label; }).join(', ')) + '</th><td>' +
+                    (x.mode === 'replace' ? badge('warn', 'Yeniden yükleme') + (x.reason ? '<br><span class="field-help">' + escapeHtml(x.reason) + '</span>' : '') : badge('info', 'Yeni ay')) + '</td><td>' +
                     escapeHtml(x.file_name || '—') + '</td><td>' + fmtNum(x.total_units) + '</td><td>' + fmtNum(x.excluded_units) + '</td><td>' + fmtNum(x.unmatched_units) + '</td><td>' +
                     fmtNum(x.replaced_units) + '</td><td>' + escapeHtml(x.created_by_email || '—') + '</td></tr>';
-            }).join('') : emptyRow(8, 'Bu ekrandan henüz yükleme yapılmadı.')) +
+            }).join('') : emptyRow(9, 'Bu ekrandan henüz yükleme yapılmadı.')) +
             '</section>';
     }
 
@@ -2415,29 +2448,24 @@
 
     ACTIONS['tuik-preview'] = function () { tuikRunPreview(); };
 
-    ACTIONS['tuik-commit'] = async function (btn) {
-        var s = tuikSt.summary;
-        if (!s || !tuikSt.buf) return;
+    function tuikAllow(s) {
         var allowEl = document.getElementById('tuik_allow');
         var allow = !!(allowEl && allowEl.checked);
         if (s.unmatchedCount && !allow) {
             toast('err', 'Tanınmayan marka veya tipler var. Önce tanımlayın ya da olduğu gibi aktarmayı işaretleyin.');
-            return;
+            return null;
         }
-        var replacing = arr(s.compare).filter(function (c) { return c.existing; });
-        var msg = arr(s.periods).map(function (p) { return p.label + ': ' + fmtNum(p.units) + ' adet'; }).join(', ') + ' yazılacak.' +
-            (replacing.length ? ' ' + replacing.map(function (c) { return c.label + ' için şu an kayıtlı ' + fmtNum(c.existing.units) + ' adet'; }).join(', ') + ' silinip yerine bu dosya konacak.' : '') +
-            (allow && s.unmatchedCount ? ' Tanınmayan ' + fmtNum(s.unmatchedUnits || 0) + ' adet segment bilgisi olmadan aktarılacak.' : '');
-        var ok = await confirmDialog('TÜİK verisini yaz', msg, 'Onayla ve yaz', !!replacing.length);
-        if (!ok) return;
-        btn.disabled = true;
+        return { allow: allow };
+    }
+
+    async function tuikDoCommit(s, allow, extra) {
         tuikSetPreview(loadingHtml('Veritabanına yazılıyor…'));
         var q = '?sha=' + encodeURIComponent(s.file.sha256) + '&units=' + encodeURIComponent(s.totals.importedUnits) +
-            '&unmatched=' + encodeURIComponent(s.unmatchedCount || 0) + (allow ? '&allow_unmatched=1' : '');
+            '&unmatched=' + encodeURIComponent(s.unmatchedCount || 0) + (allow ? '&allow_unmatched=1' : '') + (extra || '');
         try {
             var d = await tuikUpload(TUIK + '/commit' + q);
             var r = d.result || {};
-            toast('ok', arr(r.periods).map(function (p) { return p.label; }).join(', ') + ' yazıldı: ' + fmtNum(r.importedUnits) + ' adet.');
+            toast('ok', arr(r.periods).map(function (p) { return p.label; }).join(', ') + (r.mode === 'replace' ? ' yeniden yüklendi: ' : ' yazıldı: ') + fmtNum(r.importedUnits) + ' adet.');
             tuikSt.summary = null;
             tuikSt.file = null;
             tuikSt.buf = null;
@@ -2448,7 +2476,68 @@
             if (e && e.status === 409) tuikRunPreview();
             else tuikSetPreview(tuikPreviewHtml(s));
         }
+    }
+
+    ACTIONS['tuik-commit'] = async function (btn) {
+        var s = tuikSt.summary;
+        if (!s || !tuikSt.buf) return;
+        var a = tuikAllow(s);
+        if (!a) return;
+        var msg = arr(s.periods).map(function (p) { return p.label + ': ' + fmtNum(p.units) + ' adet'; }).join(', ') + ' yazılacak.' +
+            (a.allow && s.unmatchedCount ? ' Tanınmayan ' + fmtNum(s.unmatchedUnits || 0) + ' adet segment bilgisi olmadan aktarılacak.' : '');
+        var ok = await confirmDialog('TÜİK verisini yaz', msg, 'Onayla ve yaz', false);
+        if (!ok) return;
+        btn.disabled = true;
+        await tuikDoCommit(s, a.allow, '');
     };
+
+    // Ayı tamamen yeniden yükleme: iki adımlı, gerekçeli
+    ACTIONS['tuik-replace'] = async function (btn) {
+        var s = tuikSt.summary;
+        if (!s || !tuikSt.buf || !s.blocked) return;
+        var a = tuikAllow(s);
+        if (!a) return;
+        var olds = arr(s.existingPeriods);
+        var news = arr(s.periods);
+        var step1 = await openFormDialog({
+            title: 'Ayı yeniden yükle (1/2)',
+            intro: olds.map(function (p) { return p.label + ' için şu an kayıtlı ' + fmtNum(p.units) + ' adet silinecek.'; }).join(' ') + ' ' +
+                news.map(function (p) { return 'Yerine bu dosyadaki ' + fmtNum(p.units) + ' adet yazılacak.'; }).join(' ') +
+                ' Bu aya daha önce yapılmış düzeltmeler kapanır ve artık geri alınamaz. Sadece birkaç kayıt hatalıysa bunun yerine "Yüklenmiş ayı düzelt" bölümünü kullanın.',
+            fields: [
+                { name: 'reason', label: 'Neden yeniden yüklüyorsunuz?', type: 'textarea', required: true, maxlength: 500, wide: true,
+                    help: 'En az 10 karakter. Örnek: TÜİK bu ay için düzeltilmiş dosya yayımladı. Gerekçe yükleme geçmişinde ve kayıt defterinde saklanır.' },
+                { name: 'understood', label: 'Ayın tüm TÜİK kayıtlarının silinip bu dosyayla değiştirileceğini anladım.', type: 'checkbox' }
+            ],
+            submitLabel: 'Devam et',
+            danger: true,
+            onSubmit: function (v) {
+                if ((v.reason || '').length < 10) throw new Error('Gerekçe en az 10 karakter olmalı.');
+                if (!v.understood) throw new Error('Devam etmek için "anladım" kutusunu işaretleyin.');
+                return { reason: v.reason };
+            }
+        });
+        if (!step1) return;
+        var want = s.replaceConfirmText || '';
+        var step2 = await openFormDialog({
+            title: 'Ayı yeniden yükle (2/2)',
+            intro: 'Son onay. Bu işlem geri alınamaz. Onaylamak için aşağıdaki kutuya ' + want + ' yazın.',
+            fields: [{ name: 'confirm', label: 'Onay metni', type: 'text', required: true, maxlength: 100, help: 'Tam olarak şunu yazın: ' + want }],
+            submitLabel: 'Sil ve yeniden yükle',
+            danger: true,
+            onSubmit: function (v) {
+                if (tuikNorm(v.confirm) !== tuikNorm(want)) throw new Error('Yazdığınız metin eşleşmedi. Tam olarak ' + want + ' yazın.');
+                return { confirm: v.confirm };
+            }
+        });
+        if (!step2) return;
+        btn.disabled = true;
+        await tuikDoCommit(s, a.allow, '&mode=replace&reason=' + encodeURIComponent(step1.reason) + '&confirm=' + encodeURIComponent(step2.confirm));
+    };
+
+    function tuikNorm(v) {
+        return String(v || '').replace(/\s+/g, ' ').trim().toLocaleUpperCase('tr-TR');
+    }
 
     ACTIONS['tuik-brand-rule'] = async function (btn) {
         var u = arr(tuikSt.summary && tuikSt.summary.unmatchedBrands)[Number(btn.getAttribute('data-i'))];
@@ -2548,6 +2637,289 @@
         if (!ok) return;
         var done = await action(function () { return api('DELETE', TUIK + '/rules/' + encodeURIComponent(kind) + '/' + encodeURIComponent(id)); }, 'Kural silindi.');
         if (done) await tuikAfterRule();
+    };
+
+    /* ---------- TÜİK: yüklenmiş ayı düzelt ---------- */
+
+    var TC_FIELDS = ['sehir_kodu', 'marka', 'tuik_model_adi', 'model_yili', 'motor_hacmi_cc', 'renk', 'satis_adet'];
+    var tcSt = { months: null, provinces: [], brands: [], sel: null, f: { il: '', marka: '', tip: '' }, page: 1, rows: null, corr: null };
+
+    function tcKey(y, m) { return y && m ? String(y) + '-' + String(m) : ''; }
+
+    async function renderTuikFix(seq) {
+        setTitle('TÜİK Verisi · Düzeltme');
+        setView(loadingHtml());
+        var r = await Promise.all([api('GET', TUIK + '/months'), api('GET', TUIK + '/catalog')]);
+        if (seq !== state.seq) return;
+        tcSt.months = arr(r[0].months);
+        tcSt.provinces = arr(r[0].provinces);
+        tcSt.brands = arr(r[1].brands);
+        var keep = tcSt.sel && tcSt.months.some(function (m) { return tcKey(m.year, m.month) === tcKey(tcSt.sel.year, tcSt.sel.month); });
+        if (!keep) tcSt.sel = null;
+        tcSt.rows = null;
+        tcSt.corr = null;
+        tcDraw();
+        if (tcSt.sel) await tcLoad();
+    }
+
+    function tcMonth() {
+        if (!tcSt.sel) return null;
+        var k = tcKey(tcSt.sel.year, tcSt.sel.month);
+        return tcSt.months.filter(function (m) { return tcKey(m.year, m.month) === k; })[0] || null;
+    }
+
+    function tcDraw() {
+        var m = tcMonth();
+        var monthOpts = [['', 'Ay seçin']].concat(tcSt.months.map(function (x) {
+            return [tcKey(x.year, x.month), x.label + ' · ' + fmtNum(x.units) + ' adet' + (x.corrections ? ' · ' + fmtNum(x.corrections) + ' düzeltme' : '')];
+        }));
+        var html = tuikTabsHtml('fix') +
+            '<div class="callout callout-info" role="note"><i class="fas fa-circle-info" aria-hidden="true"></i>' +
+            '<p>Daha önce yüklenmiş bir ayda hatalı kayıt bulduysanız burada tek tek düzeltin. Üç adımı izleyin: ayı seçin, hatalı kaydı bulun, Düzelt veya Kaldır\'a basın. ' +
+            'Her düzeltme kim, ne zaman, eski ve yeni değer bilgisiyle kayda geçer ve istediğiniz an geri alınabilir. Raporlar düzeltmeden hemen sonra güncellenir.</p></div>' +
+            '<section class="section"><h2>1. Ayı seçin</h2>' +
+            (tcSt.months.length
+                ? '<div class="field"><label for="tc_month">Düzeltilecek ay</label><select id="tc_month" data-change="tc-month">' + selectOptions(monthOpts, m ? tcKey(m.year, m.month) : '') + '</select></div>' +
+                    (m ? '<p class="field-help">' + escapeHtml(m.label + ': ' + fmtNum(m.rows) + ' kayıt, toplam ' + fmtNum(m.units) + ' adet.' +
+                        (m.lastImport ? ' Son yükleme ' + fmtDateTime(m.lastImport.created_at) + (m.lastImport.file_name ? ' (' + m.lastImport.file_name + ')' : '') + '.' : '')) + '</p>' : '')
+                : '<p>Veritabanında henüz TÜİK verisi yok. Önce "Yeni ay yükle" bölümünden bir ay yükleyin.</p>') +
+            '</section>';
+        if (m) {
+            html += '<section class="section"><h2>2. Hatalı kaydı bulun</h2>' +
+                '<form class="filter-form" data-form="tc-search" role="search" aria-label="Kayıt arama">' +
+                '<div class="field"><label for="tc_il">İl</label><select id="tc_il" name="il">' +
+                selectOptions([['', 'Tüm iller']].concat(tcSt.provinces.map(function (p) { return [String(p.code), String(p.code).padStart(2, '0') + ' ' + p.name]; })), tcSt.f.il) + '</select></div>' +
+                '<div class="field"><label for="tc_marka">Marka</label><select id="tc_marka" name="marka">' +
+                selectOptions([['', 'Tüm markalar']].concat(tcSt.brands.map(function (b) { return [b, b]; })), tcSt.f.marka) + '</select></div>' +
+                '<div class="field"><label for="tc_tip">Tip (adının bir kısmı yeterli)</label><input type="search" id="tc_tip" name="tip" maxlength="100" autocomplete="off" value="' + escapeHtml(tcSt.f.tip) + '" placeholder="Örnek: 6055"></div>' +
+                '<button type="submit" class="btn btn-secondary"><i class="fas fa-magnifying-glass" aria-hidden="true"></i> Ara</button>' +
+                '</form>' +
+                '<div id="tc_rows" aria-live="polite">' + (tcSt.rows ? tcRowsHtml() : '') + '</div></section>' +
+                '<section class="section"><h2>3. Yapılan düzeltmeler</h2>' +
+                '<p class="field-help">Yanlış bir düzeltmeyi "Geri al" ile eski haline döndürebilirsiniz. Aynı kayıtta birden fazla düzeltme varsa en sondan başlayarak geri alınır.</p>' +
+                '<div id="tc_corr" aria-live="polite">' + (tcSt.corr ? tcCorrHtml() : loadingHtml()) + '</div></section>';
+        }
+        setView(html);
+    }
+
+    function tcCell(v) {
+        return v === null || v === undefined || v === '' ? '—' : escapeHtml(v);
+    }
+
+    function tcRowsHtml() {
+        var d = tcSt.rows || {};
+        var rows = arr(d.rows);
+        var pages = Math.max(1, Math.ceil((d.total || 0) / (d.pageSize || 50)));
+        return '<p>' + escapeHtml('Bulunan: ' + fmtNum(d.total || 0) + ' kayıt, ' + fmtNum(d.units || 0) + ' adet.') + '</p>' +
+            tableHtml('Kayıtlar', ['İl', 'Marka', 'Tip', 'Model yılı', 'Motor (cc)', 'Renk', 'Adet', ''], rows.length ? rows.map(function (r, i) {
+                return '<tr><td>' + escapeHtml(String(r.sehir_kodu).padStart(2, '0') + ' ' + (r.sehir_adi || '')) + '</td><td>' + tcCell(r.marka) + '</td><th scope="row">' + tcCell(r.tuik_model_adi) + '</th><td>' +
+                    tcCell(r.model_yili) + '</td><td>' + tcCell(r.motor_hacmi_cc) + '</td><td>' + tcCell(r.renk) + '</td><td>' + fmtNum(r.satis_adet) + '</td>' +
+                    '<td class="row-actions"><button type="button" class="btn btn-secondary btn-sm" data-act="tc-edit" data-i="' + i + '" aria-label="' + escapeHtml('Düzelt: ' + r.marka + ' ' + r.tuik_model_adi + ', ' + (r.sehir_adi || '')) + '">Düzelt</button> ' +
+                    '<button type="button" class="btn btn-ghost btn-sm" data-act="tc-del" data-i="' + i + '" aria-label="' + escapeHtml('Kaldır: ' + r.marka + ' ' + r.tuik_model_adi + ', ' + (r.sehir_adi || '')) + '">Kaldır</button></td></tr>';
+            }).join('') : emptyRow(8, 'Bu ölçütlere uyan kayıt yok. Filtreleri gevşetip yeniden arayın.')) +
+            (pages > 1 ? '<nav class="pager" aria-label="Sayfalama">' +
+                '<button type="button" class="btn btn-secondary" data-act="tc-page" data-page="' + (d.page - 1) + '"' + (d.page <= 1 ? ' disabled' : '') + '>Önceki</button>' +
+                '<span class="pager-text">Sayfa ' + d.page + ' / ' + pages + '</span>' +
+                '<button type="button" class="btn btn-secondary" data-act="tc-page" data-page="' + (d.page + 1) + '"' + (d.page >= pages ? ' disabled' : '') + '>Sonraki</button></nav>' : '');
+    }
+
+    function tcCorrHtml() {
+        var items = arr((tcSt.corr || {}).corrections);
+        return tableHtml('Yapılan düzeltmeler', ['Tarih', 'Kayıt', 'Ne değişti', 'Gerekçe', 'Yapan', 'Durum', ''], items.length ? items.map(function (c) {
+            var r = c.row || {};
+            var what = c.action === 'delete'
+                ? 'Kayıt kaldırıldı (' + fmtNum(r.satis_adet) + ' adet)'
+                : arr(c.changes).map(function (x) { return x.label + ': ' + (x.old === null || x.old === undefined || x.old === '' ? '—' : x.old) + ' → ' + (x.new === null || x.new === undefined || x.new === '' ? '—' : x.new); }).join('; ');
+            var status = c.closed_reason === 'undone'
+                ? badge('info', 'Geri alındı') + (c.undo_reason ? '<br><span class="field-help">' + escapeHtml(c.undo_reason) + '</span>' : '')
+                : c.closed_reason === 'replaced' ? badge('warn', 'Ay yeniden yüklendi') : badge('ok', 'Geçerli');
+            return '<tr><td>' + escapeHtml(fmtDateTime(c.created_at)) + '</td><th scope="row">' + escapeHtml((r.sehir_adi || '') + ' · ' + (r.marka || '') + ' ' + (r.tuik_model_adi || '')) + '</th><td>' +
+                escapeHtml(what) + '<br><span class="field-help">' + escapeHtml('Ay toplamı ' + fmtNum(c.unitsBefore) + ' → ' + fmtNum(c.unitsAfter) + ' adet') + '</span></td><td>' + escapeHtml(c.reason || '') + '</td><td>' +
+                escapeHtml(c.created_by_email || '—') + '</td><td>' + status + '</td><td>' +
+                (c.canUndo ? '<button type="button" class="btn btn-secondary btn-sm" data-act="tc-undo" data-id="' + escapeHtml(c.id) + '">Geri al</button>' : '') + '</td></tr>';
+        }).join('') : emptyRow(7, 'Bu ayda henüz düzeltme yapılmadı.'));
+    }
+
+    async function tcLoad() {
+        await Promise.all([tcLoadRows(), tcLoadCorr()]);
+    }
+
+    async function tcLoadRows() {
+        var m = tcMonth();
+        if (!m) return;
+        var box = document.getElementById('tc_rows');
+        if (box) box.innerHTML = loadingHtml('Kayıtlar aranıyor…');
+        try {
+            tcSt.rows = await api('GET', TUIK + '/rows' + buildQuery({ year: m.year, month: m.month, il: tcSt.f.il, marka: tcSt.f.marka, tip: tcSt.f.tip, page: tcSt.page }));
+            box = document.getElementById('tc_rows');
+            if (box) box.innerHTML = tcRowsHtml();
+        } catch (e) {
+            if (e && e.status === 401) return;
+            box = document.getElementById('tc_rows');
+            if (box) box.innerHTML = errorHtml(e && e.message);
+        }
+    }
+
+    async function tcLoadCorr() {
+        var m = tcMonth();
+        if (!m) return;
+        try {
+            tcSt.corr = await api('GET', TUIK + '/corrections' + buildQuery({ year: m.year, month: m.month }));
+            var box = document.getElementById('tc_corr');
+            if (box) box.innerHTML = tcCorrHtml();
+        } catch (e) {
+            if (e && e.status === 401) return;
+            var b2 = document.getElementById('tc_corr');
+            if (b2) b2.innerHTML = errorHtml(e && e.message);
+        }
+    }
+
+    // Bir değişiklikten sonra ay toplamlarını ve listeleri tazeler
+    async function tcRefresh() {
+        try {
+            var r = await api('GET', TUIK + '/months');
+            tcSt.months = arr(r.months);
+        } catch (e) { /* liste eski haliyle kalır */ }
+        if (currentRoute().name !== 'tuik' || currentRoute().id !== 'duzelt') return;
+        tcDraw();
+        await tcLoad();
+    }
+
+    function tcExpect(r) {
+        var o = {};
+        TC_FIELDS.forEach(function (f) { o[f] = r[f] === undefined ? null : r[f]; });
+        return o;
+    }
+
+    function tcStr(v) { return v === null || v === undefined ? '' : String(v); }
+
+    function tcDoneToast(verb, d) {
+        toast('ok', verb + ' ' + (d.period ? d.period.label + ' toplamı: ' : 'Ay toplamı: ') + fmtNum(d.unitsBefore) + ' → ' + fmtNum(d.unitsAfter) + ' adet.');
+    }
+
+    // Yazma isteği: sonucu döndürür; kayıt bu arada değiştiyse pencereyi kapatıp listeyi tazelemek için işaret döner
+    async function tcPost(path, body) {
+        try {
+            var d = await api('POST', path, body);
+            return d && d.result ? d.result : d;
+        } catch (e) {
+            if (e && e.status === 409 && e.code === 'stale') return { stale: true, message: e.message };
+            throw e;
+        }
+    }
+
+    async function tcAfterWrite(done, verb) {
+        if (!done) return;
+        if (done.stale) toast('err', done.message || 'Kayıt bu arada değişmiş. Liste yenilendi.');
+        else tcDoneToast(verb, done);
+        await tcRefresh();
+    }
+
+    CHANGES['tc-month'] = async function (sel) {
+        var v = String(sel.value || '');
+        var parts = v.split('-');
+        tcSt.sel = v ? { year: Number(parts[0]), month: Number(parts[1]) } : null;
+        tcSt.f = { il: '', marka: '', tip: '' };
+        tcSt.page = 1;
+        tcSt.rows = null;
+        tcSt.corr = null;
+        tcDraw();
+        if (tcSt.sel) await tcLoad();
+        var next = document.getElementById('tc_il');
+        if (next) next.focus();
+    };
+
+    FORMS['tc-search'] = function (form) {
+        tcSt.f = {
+            il: String((form.querySelector('[name="il"]') || {}).value || ''),
+            marka: String((form.querySelector('[name="marka"]') || {}).value || ''),
+            tip: String((form.querySelector('[name="tip"]') || {}).value || '').trim()
+        };
+        tcSt.page = 1;
+        tcLoadRows();
+    };
+
+    ACTIONS['tc-page'] = function (btn) {
+        tcSt.page = Math.max(1, Number(btn.getAttribute('data-page')) || 1);
+        tcLoadRows();
+    };
+
+    ACTIONS['tc-goto'] = function (btn) {
+        tcSt.sel = { year: Number(btn.getAttribute('data-y')), month: Number(btn.getAttribute('data-m')) };
+        tcSt.f = { il: '', marka: '', tip: '' };
+        tcSt.page = 1;
+        location.hash = '#/tuik/duzelt';
+    };
+
+    ACTIONS['tc-edit'] = async function (btn) {
+        var r = arr(tcSt.rows && tcSt.rows.rows)[Number(btn.getAttribute('data-i'))];
+        if (!r) return;
+        var m = tcMonth();
+        var brandOpts = tcSt.brands.indexOf(r.marka) === -1 ? [r.marka].concat(tcSt.brands) : tcSt.brands;
+        var done = await openFormDialog({
+            title: 'Kaydı düzelt',
+            intro: (m ? m.label + ' · ' : '') + (r.sehir_adi || '') + ' · ' + r.marka + ' ' + r.tuik_model_adi + ' · ' + fmtNum(r.satis_adet) + ' adet. ' +
+                'Yalnızca yanlış olan alanı değiştirin, gerekçeyi yazın ve Kaydet\'e basın. Sonradan geri alabilirsiniz.',
+            fields: [
+                { name: 'sehir_kodu', label: 'İl', type: 'select', value: tcStr(r.sehir_kodu),
+                    options: tcSt.provinces.map(function (p) { return { value: String(p.code), label: String(p.code).padStart(2, '0') + ' ' + p.name }; }) },
+                { name: 'marka', label: 'Marka', type: 'select', value: r.marka, options: brandOpts.map(function (b) { return { value: b, label: b }; }) },
+                { name: 'tuik_model_adi', label: 'Tip', type: 'text', value: tcStr(r.tuik_model_adi), maxlength: 200, wide: true,
+                    help: 'Katalogdaki tip adını yazın. Bulunamazsa benzer tipler önerilir. Markayı değiştirirseniz tipi de o markanın tipine göre yazın.' },
+                { name: 'model_yili', label: 'Model yılı', type: 'text', value: tcStr(r.model_yili), maxlength: 4, help: 'Boş bırakılabilir.' },
+                { name: 'motor_hacmi_cc', label: 'Motor hacmi (cc)', type: 'text', value: tcStr(r.motor_hacmi_cc), maxlength: 20 },
+                { name: 'renk', label: 'Renk', type: 'text', value: tcStr(r.renk), maxlength: 100 },
+                { name: 'satis_adet', label: 'Adet', type: 'number', value: tcStr(r.satis_adet), min: 1, max: 100000, required: true },
+                { name: 'reason', label: 'Neden düzeltiyorsunuz?', type: 'textarea', required: true, maxlength: 500, wide: true,
+                    help: 'Örnek: TÜİK düzeltme listesinde bu kayıt Ankara olarak geçiyor.' }
+            ],
+            submitLabel: 'Kaydet',
+            onSubmit: async function (v) {
+                var changes = {};
+                TC_FIELDS.forEach(function (f) {
+                    if (tcStr(v[f]).trim() !== tcStr(r[f]).trim()) changes[f] = v[f];
+                });
+                if (!Object.keys(changes).length) throw new Error('Hiçbir alanı değiştirmediniz.');
+                if ((v.reason || '').length < 5) throw new Error('Gerekçe en az 5 karakter olmalı.');
+                return tcPost(TUIK + '/rows/' + encodeURIComponent(r.id) + '/correct', { expect: tcExpect(r), changes: changes, reason: v.reason });
+            }
+        });
+        await tcAfterWrite(done, 'Kayıt düzeltildi.');
+    };
+
+    ACTIONS['tc-del'] = async function (btn) {
+        var r = arr(tcSt.rows && tcSt.rows.rows)[Number(btn.getAttribute('data-i'))];
+        if (!r) return;
+        var done = await openFormDialog({
+            title: 'Kaydı kaldır',
+            intro: (r.sehir_adi || '') + ' · ' + r.marka + ' ' + r.tuik_model_adi + ' · ' + fmtNum(r.satis_adet) + ' adet kayıttan kaldırılacak ve ay toplamı ' +
+                fmtNum(r.satis_adet) + ' adet azalacak. Bu işlem kayda geçer ve "Yapılan düzeltmeler" listesinden geri alınabilir.',
+            fields: [{ name: 'reason', label: 'Neden kaldırıyorsunuz?', type: 'textarea', required: true, maxlength: 500, wide: true, help: 'Örnek: Aynı kayıt iki kez girilmiş.' }],
+            submitLabel: 'Kaldır',
+            danger: true,
+            onSubmit: async function (v) {
+                if ((v.reason || '').length < 5) throw new Error('Gerekçe en az 5 karakter olmalı.');
+                return tcPost(TUIK + '/rows/' + encodeURIComponent(r.id) + '/delete', { expect: tcExpect(r), reason: v.reason });
+            }
+        });
+        await tcAfterWrite(done, 'Kayıt kaldırıldı.');
+    };
+
+    ACTIONS['tc-undo'] = async function (btn) {
+        var id = btn.getAttribute('data-id');
+        var c = arr(tcSt.corr && tcSt.corr.corrections).filter(function (x) { return String(x.id) === String(id); })[0];
+        if (!c) return;
+        var done = await openFormDialog({
+            title: 'Düzeltmeyi geri al',
+            intro: 'Bu düzeltme geri alınacak ve kayıt düzeltmeden önceki haline dönecek. Geri alma da kayda geçer.',
+            fields: [{ name: 'reason', label: 'Neden geri alıyorsunuz?', type: 'textarea', required: true, maxlength: 500, wide: true, help: 'Örnek: Yanlış kayıt düzeltilmişti.' }],
+            submitLabel: 'Geri al',
+            onSubmit: async function (v) {
+                if ((v.reason || '').length < 5) throw new Error('Gerekçe en az 5 karakter olmalı.');
+                return tcPost(TUIK + '/corrections/' + encodeURIComponent(id) + '/undo', { reason: v.reason });
+            }
+        });
+        await tcAfterWrite(done, 'Düzeltme geri alındı.');
     };
 
     /* ---------- Başlat ---------- */

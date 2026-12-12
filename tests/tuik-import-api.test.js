@@ -1,7 +1,8 @@
 'use strict';
 // Yönetim paneli aylık TÜİK yüklemesi (/api/admin/console/tuik/*): yetki, önizleme, tek işlemle yazma,
-// aynı ayın yeniden yüklenmesi, hata durumunda geri alma, eşleştirme kurallarının sonraki aya uygulanması,
-// denetim kaydı ve toplu içe aktarmanın (import-tuik.js) aylık veriyi koruması.
+// yüklenmiş ayın ikinci kez yüklenmesinin engellenmesi, gerekçeli ve onaylı yeniden yükleme, hata durumunda geri alma,
+// eşleştirme kurallarının sonraki aya uygulanması, kayıt kayıt düzeltme ve geri alma, denetim kaydı ve
+// toplu içe aktarmanın (import-tuik.js) aylık veriyi koruması.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -83,7 +84,9 @@ describe('aylık TÜİK yükleme (tuik-import)', { skip: SKIP_DB && SKIP_REASON 
         const c = sm.compare[0];
         assert.equal(c.existing.units, 999);
         assert.equal(c.prev.units, 2000);
-        assert.ok(sm.warnings.some(w => /zaten var/.test(w)));
+        assert.equal(sm.blocked, true, 'Kasım 2021 zaten yüklü');
+        assert.deepEqual(sm.existingPeriods.map(p => [p.label, p.units]), [['Kasım 2021', 999]]);
+        assert.equal(sm.replaceConfirmText, 'KASIM 2021');
         assert.ok(sm.warnings.some(w => /TurkTractor/.test(w)));
         assert.equal(await count('SELECT COUNT(*) AS n FROM tuik_veri'), before);
         assert.equal(await count('SELECT COUNT(*) AS n FROM tuik_imports'), 0);
@@ -125,11 +128,22 @@ describe('aylık TÜİK yükleme (tuik-import)', { skip: SKIP_DB && SKIP_REASON 
         assert.deepEqual(cat.json.models.map(m => m.name), ['5125 E']);
     });
 
-    it('5. onaylı yazma: ay tamamen değiştirilir, TÜİK dışı kaynak korunur, toplamlar tutar, denetim kaydı yazılır', async () => {
+    it('5. yüklü ay normal yolla yazılamaz; gerekçe ve ay adıyla yeniden yüklenir, TÜİK dışı kaynak korunur, denetlenir', async () => {
         const sm = (await upload('preview', sample, superUser.token)).json.summary;
         assert.ok(sm.ruleHits.model > 0);
-        const r = await upload('commit', sample, superUser.token, commitQuery(sm, '&allow_unmatched=1'));
+        const blocked = await upload('commit', sample, superUser.token, commitQuery(sm, '&allow_unmatched=1'));
+        assert.equal(blocked.status, 409, blocked.text);
+        assert.equal(blocked.json.code, 'month_exists');
+        const reason = encodeURIComponent('TÜİK düzeltilmiş dosya yayımladı');
+        const short = await upload('commit', sample, superUser.token, commitQuery(sm, `&allow_unmatched=1&mode=replace&reason=kisa&confirm=KASIM%202021`));
+        assert.equal(short.status, 400, short.text);
+        const wrong = await upload('commit', sample, superUser.token, commitQuery(sm, `&allow_unmatched=1&mode=replace&reason=${reason}&confirm=ARALIK%202021`));
+        assert.equal(wrong.status, 400, wrong.text);
+        assert.equal(await count('SELECT SUM(satis_adet) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 11'), 999, 'reddedilen istekler hiçbir şey değiştirmez');
+        assert.equal(await count('SELECT COUNT(*) AS n FROM tuik_imports'), 0);
+        const r = await upload('commit', sample, superUser.token, commitQuery(sm, `&allow_unmatched=1&mode=replace&reason=${reason}&confirm=kas%C4%B1m%202021`));
         assert.equal(r.status, 200, r.text);
+        assert.equal(r.json.result.mode, 'replace');
         assert.equal(r.json.result.importedUnits, 2051);
         assert.equal(r.json.result.replacedUnits, 999);
         assert.equal(await count('SELECT SUM(satis_adet) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 11'), 2051);
@@ -141,15 +155,22 @@ describe('aylık TÜİK yükleme (tuik-import)', { skip: SKIP_DB && SKIP_REASON 
         assert.ok(await count(`SELECT COUNT(*) AS n FROM tuik_veri WHERE marka = 'DEUTZ' AND tuik_model_adi = '5125 E' AND ham_tip = '5125'`) > 0);
         assert.ok(await count(`SELECT COUNT(*) AS n FROM tuik_veri WHERE model_yili = 2018 AND model_yili_ham = '2018-'`) > 0);
         assert.equal(await count(`SELECT COUNT(*) AS n FROM tuik_veri WHERE yakit_turu = 'BENZİNLİ'`), 0);
-        assert.equal(await count(`SELECT COUNT(*) AS n FROM admin_audit_log WHERE action = 'tuik.import'`), 1);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM admin_audit_log WHERE action = 'tuik.import.replace'`), 1);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM tuik_imports WHERE mode = 'replace' AND reason = 'TÜİK düzeltilmiş dosya yayımladı'`), 1);
         const st = await s.api('GET', '/api/admin/console/tuik/status', { token: superUser.token });
         assert.equal(st.json.latest.label, 'Kasım 2021');
         assert.equal(st.json.imports.length, 1);
+        assert.equal(st.json.imports[0].mode, 'replace');
     });
 
-    it('6. aynı ayı yeniden yüklemek çift kayıt üretmez', async () => {
+    it('6. aynı dosya ikinci kez yüklenemez; yeniden yükleme çift kayıt üretmez', async () => {
         const sm = (await upload('preview', sample, superUser.token)).json.summary;
-        const r = await upload('commit', sample, superUser.token, commitQuery(sm, '&allow_unmatched=1'));
+        assert.ok(sm.sameFileImport, 'aynı dosyanın daha önce yüklendiği gösterilir');
+        const again = await upload('commit', sample, superUser.token, commitQuery(sm, '&allow_unmatched=1'));
+        assert.equal(again.status, 409, again.text);
+        assert.equal(again.json.code, 'month_exists');
+        const r = await upload('commit', sample, superUser.token,
+            commitQuery(sm, `&allow_unmatched=1&mode=replace&reason=${encodeURIComponent('Deneme amaçlı yeniden yükleme')}&confirm=KASIM%202021`));
         assert.equal(r.status, 200, r.text);
         assert.equal(r.json.result.replacedUnits, 2051);
         assert.equal(await count('SELECT SUM(satis_adet) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 11'), 2051);
@@ -200,7 +221,143 @@ describe('aylık TÜİK yükleme (tuik-import)', { skip: SKIP_DB && SKIP_REASON 
         assert.equal(await count(`SELECT COUNT(*) AS n FROM admin_audit_log WHERE action = 'tuik.rule.model.delete'`), 1);
     });
 
-    it('10. toplu içe aktarma (import-tuik.js) Excel’de olmayan aylık veriyi ve panel teknik kayıtlarını korur', async () => {
+    // ---------- Yüklenmiş ayı düzeltme ----------
+    const FIELDS = ['sehir_kodu', 'marka', 'tuik_model_adi', 'model_yili', 'motor_hacmi_cc', 'renk', 'satis_adet'];
+    const expectOf = r => Object.fromEntries(FIELDS.map(f => [f, r[f]]));
+    const novSums = async () => ({
+        tuik: await count('SELECT COALESCE(SUM(satis_adet), 0) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 11'),
+        sales: await count(`SELECT COALESCE(SUM(quantity), 0) AS n FROM sales_data WHERE year = 2021 AND month = 11 AND data_source = 'TUIK_Aylik'`),
+        other: await count(`SELECT COALESCE(SUM(quantity), 0) AS n FROM sales_data WHERE year = 2021 AND month = 11 AND data_source = 'TurkTractor'`)
+    });
+    const findRows = async (q) => {
+        const r = await s.api('GET', `/api/admin/console/tuik/rows?year=2021&month=11&${q}`, { token: superUser.token });
+        assert.equal(r.status, 200, r.text);
+        return r.json;
+    };
+    const post = (url, body, token = superUser.token) => s.api('POST', url, { token, body });
+
+    it('10. düzeltme ekranı yalnızca superuser içindir', async () => {
+        for (const [m, u] of [['GET', '/api/admin/console/tuik/months'], ['GET', '/api/admin/console/tuik/rows?year=2021&month=11'],
+            ['GET', '/api/admin/console/tuik/corrections?year=2021&month=11'], ['POST', '/api/admin/console/tuik/rows/1/correct'],
+            ['POST', '/api/admin/console/tuik/rows/1/delete'], ['POST', '/api/admin/console/tuik/corrections/1/undo']]) {
+            assert.equal((await s.api(m, u, { body: m === 'POST' ? {} : undefined })).status, 401, u);
+            assert.equal((await s.api(m, u, { token: admin.token, body: m === 'POST' ? {} : undefined })).status, 403, u);
+        }
+        const months = await s.api('GET', '/api/admin/console/tuik/months', { token: superUser.token });
+        assert.equal(months.status, 200, months.text);
+        const nov = months.json.months.find(x => x.year === 2021 && x.month === 11);
+        assert.equal(nov.units, 2051);
+        assert.equal(months.json.provinces.length, 81);
+    });
+
+    it('11. tek kayıt düzeltilir: satış tablosu yeniden kurulur, eski ve yeni değer saklanır, hatalı giriş reddedilir', async () => {
+        const list = await findRows('il=1&marka=BA%C5%9EAK&tip=2075%20BK%20(KAB');
+        assert.ok(list.total >= 1);
+        const r0 = list.rows[0];
+        const url = `/api/admin/console/tuik/rows/${r0.id}/correct`;
+        const before = await novSums();
+        // Gerekçesiz, değişikliksiz, sıfır adet, bilinmeyen tip ve eski görünüm reddedilir
+        assert.equal((await post(url, { expect: expectOf(r0), changes: { satis_adet: r0.satis_adet + 2 } })).status, 400);
+        assert.equal((await post(url, { expect: expectOf(r0), changes: { satis_adet: r0.satis_adet }, reason: 'Deneme gerekçe' })).status, 400);
+        assert.equal((await post(url, { expect: expectOf(r0), changes: { satis_adet: 0 }, reason: 'Deneme gerekçe' })).status, 400);
+        const badTip = await post(url, { expect: expectOf(r0), changes: { tuik_model_adi: '2075 BK (KABİNLİ, 4WD) XL' }, reason: 'Deneme gerekçe' });
+        assert.equal(badTip.status, 400);
+        assert.ok(Array.isArray(badTip.json.suggestions) && badTip.json.suggestions.length > 0, badTip.text);
+        const stale = await post(url, { expect: { ...expectOf(r0), satis_adet: 9999 }, changes: { satis_adet: 1 }, reason: 'Deneme gerekçe' });
+        assert.equal(stale.status, 409);
+        assert.equal(stale.json.code, 'stale');
+        assert.deepEqual(await novSums(), before, 'reddedilen düzeltmeler hiçbir şey değiştirmez');
+        // Adet ve il düzeltmesi
+        const ok = await post(url, { expect: expectOf(r0), changes: { satis_adet: r0.satis_adet + 2, sehir_kodu: 6 }, reason: 'TÜİK düzeltme listesi' });
+        assert.equal(ok.status, 200, ok.text);
+        assert.equal(ok.json.result.unitsBefore, before.tuik);
+        assert.equal(ok.json.result.unitsAfter, before.tuik + 2);
+        assert.equal(ok.json.result.row.sehir_adi, 'ANKARA');
+        const after = await novSums();
+        assert.equal(after.tuik, before.tuik + 2);
+        assert.equal(after.sales, after.tuik, 'satış tablosu TÜİK verisiyle aynı toplamda');
+        assert.equal(after.other, before.other, 'TÜİK dışı kaynak korunur');
+        const c = (await s.pool.query(`SELECT * FROM tuik_corrections WHERE id = $1`, [ok.json.result.correctionId])).rows[0];
+        assert.equal(c.old_values.satis_adet, r0.satis_adet);
+        assert.equal(c.new_values.satis_adet, r0.satis_adet + 2);
+        assert.deepEqual([...c.changed_fields].sort(), ['satis_adet', 'sehir_kodu']);
+        assert.equal(c.created_by, superUser.id);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM admin_audit_log WHERE action = 'tuik.correction.update'`), 1);
+        // Marka ve tip birlikte düzeltilir; satış tablosunda yeni markaya geçer
+        const r1 = ok.json.result.row;
+        const deutzBefore = await count(`SELECT COALESCE(SUM(sd.quantity), 0) AS n FROM sales_data sd JOIN brands b ON b.id = sd.brand_id
+            WHERE sd.year = 2021 AND sd.month = 11 AND sd.data_source = 'TUIK_Aylik' AND UPPER(b.name) = 'DEUTZ'`);
+        const br = await post(url, { expect: expectOf(r1), changes: { marka: 'deutz', tuik_model_adi: '5125 e' }, reason: 'Marka yanlış girilmiş' });
+        assert.equal(br.status, 200, br.text);
+        assert.equal(br.json.result.row.marka, 'DEUTZ');
+        assert.equal(br.json.result.row.tuik_model_adi, '5125 E');
+        assert.equal(await count(`SELECT COALESCE(SUM(sd.quantity), 0) AS n FROM sales_data sd JOIN brands b ON b.id = sd.brand_id
+            WHERE sd.year = 2021 AND sd.month = 11 AND sd.data_source = 'TUIK_Aylik' AND UPPER(b.name) = 'DEUTZ'`), deutzBefore + r1.satis_adet);
+    });
+
+    it('12. kayıt kaldırılır ve düzeltmeler sondan başa geri alınır; ay eski haline döner', async () => {
+        const start = await novSums();
+        const r = (await findRows('marka=T%C3%9CMOSAN')).rows[0];
+        const del = await post(`/api/admin/console/tuik/rows/${r.id}/delete`, { expect: expectOf(r), reason: 'Mükerrer kayıt' });
+        assert.equal(del.status, 200, del.text);
+        assert.equal((await novSums()).tuik, start.tuik - r.satis_adet);
+        assert.equal((await novSums()).sales, start.tuik - r.satis_adet);
+        const list = (await s.api('GET', '/api/admin/console/tuik/corrections?year=2021&month=11', { token: superUser.token })).json.corrections;
+        assert.equal(list.length, 3);
+        const [d, upd2, upd1] = list;
+        assert.equal(d.action, 'delete');
+        assert.equal(upd1.canUndo, false, 'aynı kayıtta daha yeni düzeltme var');
+        assert.equal(upd2.canUndo, true);
+        const undo = id => post(`/api/admin/console/tuik/corrections/${id}/undo`, { reason: 'Yanlışlıkla yapılmış' });
+        assert.equal((await post(`/api/admin/console/tuik/corrections/${d.id}/undo`, {})).status, 400, 'gerekçe zorunlu');
+        assert.equal((await undo(upd1.id)).status, 409, 'sıra dışı geri alma reddedilir');
+        assert.equal((await undo(d.id)).status, 200);
+        assert.equal(await count('SELECT satis_adet AS n FROM tuik_veri WHERE id = $1', [r.id]), r.satis_adet, 'kaldırılan kayıt aynı kimlikle geri gelir');
+        assert.equal((await undo(upd2.id)).status, 200);
+        assert.equal((await undo(upd1.id)).status, 200);
+        assert.equal((await undo(upd1.id)).status, 409, 'ikinci kez geri alınamaz');
+        const back = (await s.pool.query('SELECT * FROM tuik_veri WHERE id = $1', [upd1.rowId])).rows[0];
+        assert.equal(back.marka, 'BAŞAK');
+        assert.equal(back.sehir_kodu, 1);
+        assert.equal(back.sehir_adi, 'ADANA');
+        const end = await novSums();
+        assert.equal(end.tuik, 2051);
+        assert.equal(end.sales, 2051);
+        assert.equal(end.other, 7);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM admin_audit_log WHERE action = 'tuik.correction.undo'`), 3);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM admin_audit_log WHERE action = 'tuik.correction.delete'`), 1);
+    });
+
+    it('13. ayın son kaydı silinemez; ayı yeniden yüklemek açık düzeltmeleri kapatır', async () => {
+        const decSum = () => count('SELECT COALESCE(SUM(satis_adet), 0) AS n FROM tuik_veri WHERE tescil_yil = 2021 AND tescil_ay = 12');
+        const dec = (await s.api('GET', '/api/admin/console/tuik/rows?year=2021&month=12', { token: superUser.token })).json.rows;
+        assert.ok(dec.length >= 2);
+        const removed = [];
+        for (const x of dec.slice(1)) {
+            const d = await post(`/api/admin/console/tuik/rows/${x.id}/delete`, { expect: expectOf(x), reason: 'Deneme amaçlı' });
+            assert.equal(d.status, 200, d.text);
+            removed.push(d.json.result.correctionId);
+        }
+        const last = await post(`/api/admin/console/tuik/rows/${dec[0].id}/delete`, { expect: expectOf(dec[0]), reason: 'Deneme amaçlı' });
+        assert.equal(last.status, 400, last.text);
+        for (const id of removed) {
+            assert.equal((await post(`/api/admin/console/tuik/corrections/${id}/undo`, { reason: 'Deneme bitti' })).status, 200);
+        }
+        assert.equal(await decSum(), 6);
+        const r = (await findRows('il=6')).rows[0];
+        const c = await post(`/api/admin/console/tuik/rows/${r.id}/correct`, { expect: expectOf(r), changes: { renk: 'MAVİ' + (r.renk === 'MAVİ' ? ' AÇIK' : '') }, reason: 'Renk yanlış' });
+        assert.equal(c.status, 200, c.text);
+        const sm = (await upload('preview', sample, superUser.token)).json.summary;
+        const rep = await upload('commit', sample, superUser.token,
+            commitQuery(sm, `&allow_unmatched=1&mode=replace&reason=${encodeURIComponent('TÜİK revize dosya yayımladı')}&confirm=KASIM%202021`));
+        assert.equal(rep.status, 200, rep.text);
+        assert.equal(await count(`SELECT COUNT(*) AS n FROM tuik_corrections WHERE year = 2021 AND month = 11 AND closed_at IS NULL`), 0);
+        const u = await post(`/api/admin/console/tuik/corrections/${c.json.result.correctionId}/undo`, { reason: 'Geri almayı dene' });
+        assert.equal(u.status, 409);
+        assert.equal((await novSums()).tuik, 2051);
+    });
+
+    it('14. toplu içe aktarma (import-tuik.js) Excel’de olmayan aylık veriyi ve panel teknik kayıtlarını korur', async () => {
         await s.pool.query(`INSERT INTO teknik_veri (marka, model, tuik_model_adi, motor_gucu_hp, kaynak) VALUES ('SOLIS', 'S75', 'SOLIS 75', 75, 'panel')`);
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tuik-full-'));
         const file = path.join(dir, 'TuikRapor.xlsx');

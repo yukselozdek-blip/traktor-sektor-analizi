@@ -702,8 +702,17 @@ function analyzeFile(buf, { fileName = '', catalog, xlsxLib, now = new Date() } 
     return { summary, records: resolved.records };
 }
 
+function provinceList() {
+    return [...PROVINCES.values()].sort((a, b) => a.code - b.code).map(p => ({ code: p.code, name: p.upper }));
+}
+
 module.exports = {
     analyzeFile,
+    provinceList,
+    findModel,
+    resolveBrand,
+    resolveModel,
+    suggest,
     buildCatalog,
     readSheets,
     findTable,
