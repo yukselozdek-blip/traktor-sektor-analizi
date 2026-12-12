@@ -2,6 +2,10 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 12 Aralık 2026 — Diğer marka adları da yazıldığı gibi okunur
+- İngilizce söylenişi ya da İngilizce harf adlarını taklit eden başlangıç okunuşları yazıldığı gibi Türkçe oldu (migration 019): NEW HOLLAND "Nyu Holland" → "Nev Holland", JOHN DEERE "Con Dir" → "Jon Dere", CASE IH "Keys Ay Eyç" → "Kase ı he", McCORMICK "Mek Kormik" → "Mak Kormik", LS TRAKTÖR "El Es Traktör" → "Le Se Traktör", IH "Ay Eyç" → "ı he". Yalnızca panelden değiştirilmemiş başlangıç kayıtları güncellenir.
+- Almanca ve İtalyanca adların yerleşik okunuşları (Doyç Far, Fent, Ştayr, Lamborgini …) ve Türkçe harf adları (MF = Me Fe) aynı kaldı. Hepsi yönetim panelindeki Yapay Zekâ Araçları sayfasından düzenlenebilir.
+
 ### 12 Aralık 2026 — Marka adları yazıldığı gibi, Türkçe okunur
 - MASSEY FERGUSON'un başlangıç okunuşu İngilizce söylenişi taklit ediyordu ("Mesi Fırgısın"). Türkiye'de söylendiği gibi "Masey Ferguson" oldu (migration 018). Yalnızca panelden değiştirilmemiş başlangıç kaydı güncellenir; panelde girilmiş okunuş korunur.
 - Canlı görüşme talimatı: marka adları yazıldığı gibi, harf harf Türkçe seslerle okunur, İngilizce söyleniş taklit edilmez. Model kodlarının Türkçe harf adlarıyla yazımı ("te de 5 110") değişmedi.

@@ -139,6 +139,22 @@ describe('Canlı görüşmede Türkçe okunuş', () => {
         assert.match(sql, /say = 'Mesi Fırgısın'/, 'panelden değiştirilmiş okunuşa dokunulmaz');
     });
 
+    it('İngilizce söylenişi taklit eden başlangıç okunuşları yazıldığı gibi Türkçe olur', () => {
+        const sql = fs.readFileSync(path.join(__dirname, '../database/migrations/019_ai_pronunciation_as_written.sql'), 'utf8');
+        for (const [term, oldSay, newSay] of [['NEW HOLLAND', 'Nyu Holland', 'Nev Holland'], ['JOHN DEERE', 'Con Dir', 'Jon Dere'],
+            ['CASE IH', 'Keys Ay Eyç', 'Kase ı he'], ['McCORMICK', 'Mek Kormik', 'Mak Kormik'], ['LS TRAKTÖR', 'El Es Traktör', 'Le Se Traktör'], ['IH', 'Ay Eyç', 'ı he']]) {
+            assert.ok(sql.includes(`('${term}', '${oldSay}', '${newSay}')`), term);
+        }
+        assert.match(sql, /p\.is_seed = true/, 'yalnız başlangıç kaydı');
+        assert.match(sql, /p\.say = v\.old_say/, 'panelden değiştirilmiş okunuşa dokunulmaz');
+        assert.doesNotMatch(sql, /'DEUTZ'|'FENDT'|'MF'/, 'İngilizce taklidi olmayanlar değişmez');
+        const { compileLexicon, fromLiveName } = require('../src/lib/tr-speech');
+        const compiled = compileLexicon([{ term: 'NEW HOLLAND', say: 'Nev Holland' }, { term: 'JOHN DEERE', say: 'Jon Dere' }]);
+        assert.equal(fromLiveName('Nev Holland', compiled), 'NEW HOLLAND');
+        assert.equal(fromLiveName('John Deere', compiled), 'JOHN DEERE');
+        assert.match(live.pronunciationGuide([{ term: 'NEW HOLLAND', say: 'Nev Holland' }, { term: 'JOHN DEERE', say: 'Jon Dere' }]), /Nev Holland, Jon Dere/);
+    });
+
     it('bekleme sözleri: kısa, Türkçe, iki türde', () => {
         const items = live.fillerTexts('tr');
         assert.ok(items.filter(i => i.kind === 'start').length >= 2);
