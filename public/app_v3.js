@@ -752,6 +752,7 @@ function getReportLoaders() {
         'media-watch': loadMediaWatchPage,
         'ai-insights': loadAIInsightsPage,
         chatbot: loadChatbotPage,
+        voice: loadVoicePage,
         governance: loadGovernancePage,
         subscription: loadSubscriptionPage,
         tarmakbir: loadTarmakBirPage,
@@ -795,6 +796,7 @@ function getPageLoaders() {
         'media-watch': loadMediaWatchPage,
         'ai-insights': loadAIInsightsPage,
         chatbot: loadChatbotPage,
+        voice: loadVoicePage,
         governance: loadGovernancePage,
         subscription: loadSubscriptionPage,
         tarmakbir: loadTarmakBirPage,
@@ -873,6 +875,7 @@ function navigateTo(page, opts = {}) {
     syncRouteHash(page, opts.history || 'push');
     const previousPage = currentPage;
     if (previousPage === 'map' && page !== 'map') teardownTurkeyMapWorkspace();
+    if (previousPage === 'voice' && page !== 'voice') voiceTeardown();
     currentPage = page;
     clearDeployStatusPoll();
     closeSidebar({ lockHover: true });
@@ -926,6 +929,7 @@ function navigateTo(page, opts = {}) {
         weather: ['Hava & İklim', 'Hava Durumu ve 10 Yıllık İklim Analizi'],
         'ai-insights': ['AI Öngörüler', 'Yönetici savaş odası, rakip baskısı ve gelecek sinyalleri'],
         chatbot: ['AI Asistan', 'Sektör hakkında doğal dilde soru sorun'],
+        voice: ['Sesli Asistan', 'Konuşarak sorun, sesli cevap alın'],
         governance: ['Yönetişim', 'Güvenlik, kullanım ve sistem sağlığı özeti'],
         subscription: ['Abonelik', 'Plan ve Ödeme Yönetimi'],
         tarmakbir: ['TarmakBir', 'Model Yılı Bazlı Aylık Satış Analizi'],
@@ -965,7 +969,7 @@ function navigateTo(page, opts = {}) {
     }
 
     // Model yılı bilgi notu - analitik sayfalarda göster
-    const noNotePages = ['brand-hub', 'settings', 'subscription', 'media-watch', 'ai-insights', 'chatbot', 'governance', 'weather', 'province', 'models', 'model-intel', 'model-images-admin', 'hp-segment', 'tarmakbir', 'tarmakbir2'];
+    const noNotePages = ['brand-hub', 'settings', 'subscription', 'media-watch', 'ai-insights', 'chatbot', 'voice', 'governance', 'weather', 'province', 'models', 'model-intel', 'model-images-admin', 'hp-segment', 'tarmakbir', 'tarmakbir2'];
     const noteEl = document.getElementById('modelYearNote');
     if (noteEl) {
         if (noNotePages.includes(page)) {
@@ -1011,7 +1015,8 @@ function navigateTo(page, opts = {}) {
         'model-region': ['model_region_analysis'],
         'weather': ['weather_data'],
         'ai-insights': ['ai_insights', 'ai_insights_limited'],
-        'chatbot': ['ai_insights', 'ai_insights_limited']
+        'chatbot': ['ai_insights', 'ai_insights_limited'],
+        'voice': ['ai_insights', 'ai_insights_limited']
     };
     const requiredKeys = PAGE_FEATURE_GATES[page];
     if (requiredKeys && requiredKeys.length > 0) {
@@ -5263,6 +5268,7 @@ const PAGE_HERO_TITLES = {
     'media-watch': 'Marka Medya Radarı',
     'ai-insights': 'AI Öngörüler',
     chatbot: 'AI Asistan',
+    voice: 'Sesli Asistan',
     governance: 'Yönetişim',
     subscription: 'Abonelik',
     tarmakbir: 'TarmakBir Komuta Merkezi',
@@ -12220,6 +12226,377 @@ async function loadChatbotPage() {
     chatbotRender();
     const input = document.getElementById('chatbotInput');
     if (input) input.focus();
+}
+
+
+// ============================================
+// SESLİ ASİSTAN — /api/voice/*
+// ============================================
+// Müşteri konuşarak (veya yazarak) soru sorar; cevap ekranda görünür ve sesli okunur.
+// Konuşma tanıma: tarayıcının Web Speech API'si; yoksa ve yönetici açtıysa sunucuya kayıt (MediaRecorder).
+// Seslendirme: tarayıcı sesi veya yönetici açtıysa sunucudan doğal ses. Olaylar addEventListener ile (CSP uyumlu).
+const voiceState = {
+    cfg: null, messages: [], busy: false, phase: 'idle', speakOn: true, handsFree: false,
+    rec: null, recorder: null, chunks: [], recTimer: null, audio: null, audioUrl: null, gen: 0
+};
+const VOICE_SUGGESTIONS = [
+    'Geçen ay en çok satan traktör markası hangisi?',
+    'Konya bölgesinde hangi markalar öne çıkıyor?',
+    'Bu hafta tarım sektöründe neler oluyor?',
+    '75 beygir bahçe traktörü almak istiyorum, ne önerirsin?'
+];
+
+function voiceLang() { return (window.I18N && I18N.lang) || 'tr'; }
+function voiceLocale() { return (window.I18N && I18N.locale) || 'tr-TR'; }
+function voiceSpeechRecognition() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
+function voiceCanRecord() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
+function voiceMicAvailable() {
+    if (voiceSpeechRecognition()) return true;
+    return voiceState.cfg?.stt === 'server' && voiceCanRecord();
+}
+
+function voiceSetPhase(phase, text) {
+    voiceState.phase = phase;
+    const page = document.querySelector('.voice-page');
+    if (page) page.setAttribute('data-phase', phase);
+    const st = document.getElementById('voiceStatus');
+    const labels = {
+        idle: voiceMicAvailable() ? 'Konuşmak için mikrofona dokunun' : 'Sorunuzu aşağıya yazın',
+        listening: 'Dinliyorum…',
+        thinking: 'Düşünüyorum…',
+        speaking: 'Cevap okunuyor… Durdurmak için dokunun'
+    };
+    if (st) st.textContent = text || labels[phase] || '';
+    const mic = document.getElementById('voiceMic');
+    if (mic) {
+        const label = phase === 'listening' ? 'Dinlemeyi bitir' : phase === 'speaking' ? 'Okumayı durdur' : 'Konuşarak sor';
+        mic.setAttribute('aria-label', label);
+        mic.setAttribute('aria-pressed', phase === 'listening' ? 'true' : 'false');
+        mic.disabled = phase === 'thinking' || (!voiceMicAvailable() && phase !== 'speaking');
+    }
+}
+
+function voiceMessageHtml(m) {
+    const user = m.role === 'user';
+    const body = escapeHtml(m.text || '').replace(/\*\*?([^*\n]+)\*\*?/g, '<strong>$1</strong>').replace(/\n/g, '<br>');
+    const chips = [];
+    if (m.used?.app_data) chips.push('<span class="voice-chip"><i class="fas fa-database" aria-hidden="true"></i> Uygulama verisi</span>');
+    if (m.used?.web) chips.push('<span class="voice-chip"><i class="fas fa-globe" aria-hidden="true"></i> Web</span>');
+    const replay = !user && !m.error ? `<button type="button" class="voice-replay" data-voice-replay="${m.idx}" aria-label="Cevabı tekrar oku"><i class="fas fa-volume-high" aria-hidden="true"></i></button>` : '';
+    return `<div class="chatbot-msg chatbot-msg--${user ? 'user' : 'bot'}${m.error ? ' is-error' : ''}">
+        <div class="chatbot-msg__avatar" aria-hidden="true"><i class="fas ${user ? 'fa-user' : 'fa-headset'}"></i></div>
+        <div class="chatbot-msg__body"><div class="chatbot-msg__text"${m.error || voiceState.cfg?.mode !== 'ai' ? '' : ' data-i18n-skip'}>${body}</div>
+        ${chips.length || replay ? `<div class="voice-msg-foot">${chips.join('')}${replay}</div>` : ''}</div>
+    </div>`;
+}
+
+function voiceRender() {
+    const stream = document.getElementById('voiceStream');
+    if (!stream) return;
+    if (!voiceState.messages.length) {
+        stream.innerHTML = `<div class="chatbot-empty">
+            <div class="chatbot-empty__icon" aria-hidden="true"><i class="fas fa-headset"></i></div>
+            <h3>Bir arkadaşınıza sorar gibi sorun</h3>
+            <p>Traktör satışları, markalar, iller ve sektördeki güncel gelişmeler hakkında konuşabilirsiniz.</p>
+            <div class="chatbot-empty__suggestions">${VOICE_SUGGESTIONS.map(q => `<button type="button" class="chatbot-suggestion-chip" data-voice-q="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join('')}</div>
+        </div>`;
+        return;
+    }
+    stream.innerHTML = voiceState.messages.map((m, i) => voiceMessageHtml({ ...m, idx: i })).join('')
+        + (voiceState.busy ? '<div class="chatbot-typing" role="status"><span></span><span></span><span></span><em class="sr-only">Yanıt hazırlanıyor</em></div>' : '');
+    requestAnimationFrame(() => { stream.scrollTop = stream.scrollHeight; });
+}
+
+// ---- Seslendirme ----
+function voiceStopSpeaking() {
+    voiceState.gen++;
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (_) { /* yok say */ }
+    if (voiceState.audio) { try { voiceState.audio.pause(); } catch (_) { /* yok say */ } voiceState.audio = null; }
+    if (voiceState.audioUrl) { URL.revokeObjectURL(voiceState.audioUrl); voiceState.audioUrl = null; }
+    if (voiceState.phase === 'speaking') voiceSetPhase('idle');
+}
+
+function voicePickVoice(locale) {
+    const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+    const base = locale.split('-')[0].toLowerCase();
+    return voices.find(v => v.lang && v.lang.toLowerCase() === locale.toLowerCase())
+        || voices.find(v => v.lang && v.lang.toLowerCase().startsWith(base)) || null;
+}
+
+function voiceSpeakBrowser(text, gen) {
+    return new Promise(resolve => {
+        if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return resolve(false);
+        const locale = voiceLocale();
+        const voice = voicePickVoice(locale);
+        // Uzun metinler bazı tarayıcılarda yarıda kesildiği için cümle cümle sıraya alınır.
+        const parts = String(text).match(/[^.!?。！？\n]+[.!?。！？]*/g) || [String(text)];
+        let left = parts.length;
+        parts.forEach(p => {
+            const u = new SpeechSynthesisUtterance(p.trim());
+            u.lang = locale;
+            if (voice) u.voice = voice;
+            u.rate = 1.02;
+            const done = () => { if (--left <= 0) resolve(gen === voiceState.gen); };
+            u.onend = done;
+            u.onerror = done;
+            window.speechSynthesis.speak(u);
+        });
+    });
+}
+
+async function voiceSpeakServer(answerId, gen) {
+    const res = await fetch('/api/voice/speak', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-Web-Session': '1' },
+        body: JSON.stringify({ answer_id: answerId })
+    });
+    if (!res.ok) throw new Error('speak ' + res.status);
+    const blob = await res.blob();
+    if (gen !== voiceState.gen) return false;
+    voiceState.audioUrl = URL.createObjectURL(blob);
+    const audio = new Audio(voiceState.audioUrl);
+    voiceState.audio = audio;
+    await new Promise(resolve => {
+        audio.onended = resolve;
+        audio.onerror = resolve;
+        audio.play().catch(resolve);
+    });
+    return gen === voiceState.gen;
+}
+
+async function voiceSpeak(m) {
+    if (!m || !m.text) return;
+    voiceStopSpeaking();
+    const gen = voiceState.gen;
+    voiceSetPhase('speaking');
+    let finished = false;
+    try {
+        if (voiceState.cfg?.tts === 'server' && m.answer_id) {
+            try { finished = await voiceSpeakServer(m.answer_id, gen); } catch (_) { finished = await voiceSpeakBrowser(m.text, gen); }
+        } else {
+            finished = await voiceSpeakBrowser(m.text, gen);
+        }
+    } finally {
+        if (gen === voiceState.gen) {
+            if (voiceState.audioUrl) { URL.revokeObjectURL(voiceState.audioUrl); voiceState.audioUrl = null; }
+            voiceState.audio = null;
+            voiceSetPhase('idle');
+        }
+    }
+    if (finished && voiceState.handsFree && document.getElementById('voiceMic')) voiceStartListening();
+}
+
+// ---- Soru gönderme ----
+async function voiceAsk(question) {
+    const q = String(question || '').replace(/\s+/g, ' ').trim().slice(0, voiceState.cfg?.max_chars || 600);
+    if (!q || voiceState.busy) return;
+    voiceStopSpeaking();
+    const input = document.getElementById('voiceInput');
+    const send = document.getElementById('voiceSend');
+    if (input) input.value = '';
+    voiceState.messages.push({ role: 'user', text: q });
+    voiceState.busy = true;
+    if (send) send.disabled = true;
+    voiceSetPhase('thinking');
+    voiceRender();
+    let answer = null;
+    try {
+        const r = await API.request('POST', '/api/voice/ask', { text: q, lang: voiceLang() });
+        if (r && r.answer) {
+            answer = { role: 'bot', text: r.answer, answer_id: r.answer_id, used: r.used, error: r.ok === false };
+            voiceState.messages.push(answer);
+        } else if (r) {
+            voiceState.messages.push({ role: 'bot', text: r.error || 'Yanıt alınamadı.', error: true });
+        }
+    } catch (err) {
+        let msg = err.message || 'Bağlantı hatası';
+        if (err.status === 429 && err.code !== 'VOICE_DAILY_LIMIT') msg = 'Çok hızlı soruyorsunuz veya aylık AI kotanız doldu. Biraz sonra tekrar deneyin.';
+        if (err.status === 402) msg = 'Bu özellik mevcut paketinizde yok veya aboneliğiniz aktif değil.';
+        voiceState.messages.push({ role: 'bot', text: msg, error: true });
+    } finally {
+        voiceState.busy = false;
+        if (send) send.disabled = false;
+        voiceSetPhase('idle');
+        voiceRender();
+    }
+    if (answer && !answer.error && voiceState.speakOn) voiceSpeak(answer);
+}
+
+// ---- Dinleme ----
+function voiceStartListening() {
+    if (voiceState.busy || voiceState.phase === 'listening') return;
+    voiceStopSpeaking();
+    const SR = voiceSpeechRecognition();
+    if (SR) return voiceListenBrowser(SR);
+    if (voiceState.cfg?.stt === 'server' && voiceCanRecord()) return voiceListenServer();
+    voiceSetPhase('idle', 'Bu tarayıcı konuşma tanımayı desteklemiyor. Sorunuzu yazabilirsiniz.');
+}
+
+function voiceStopListening() {
+    if (voiceState.rec) { try { voiceState.rec.stop(); } catch (_) { /* yok say */ } }
+    if (voiceState.recorder && voiceState.recorder.state === 'recording') voiceState.recorder.stop();
+}
+
+function voiceListenBrowser(SR) {
+    const rec = new SR();
+    rec.lang = voiceLocale();
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+    let finalText = '';
+    let failed = '';
+    const input = document.getElementById('voiceInput');
+    rec.onresult = e => {
+        let interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+            const t = e.results[i][0].transcript;
+            if (e.results[i].isFinal) finalText += t; else interim += t;
+        }
+        if (input) input.value = (finalText + interim).trim();
+    };
+    rec.onerror = e => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') failed = 'Mikrofon izni verilmedi. Tarayıcı ayarlarından izin verip tekrar deneyin.';
+        else if (e.error === 'no-speech') failed = 'Ses duyamadım. Tekrar deneyin.';
+        else if (e.error !== 'aborted') failed = 'Konuşma tanınamadı. Tekrar deneyin veya yazarak sorun.';
+    };
+    rec.onend = () => {
+        voiceState.rec = null;
+        const text = (finalText || (input ? input.value : '')).trim();
+        if (text && !failed) voiceAsk(text);
+        else voiceSetPhase('idle', failed || undefined);
+    };
+    voiceState.rec = rec;
+    try {
+        rec.start();
+        voiceSetPhase('listening');
+    } catch (_) {
+        voiceState.rec = null;
+        voiceSetPhase('idle', 'Mikrofon başlatılamadı.');
+    }
+}
+
+async function voiceListenServer() {
+    let stream;
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (_) {
+        voiceSetPhase('idle', 'Mikrofon izni verilmedi. Tarayıcı ayarlarından izin verip tekrar deneyin.');
+        return;
+    }
+    const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+    const mime = types.find(t => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+    const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    voiceState.recorder = recorder;
+    voiceState.chunks = [];
+    recorder.ondataavailable = e => { if (e.data && e.data.size) voiceState.chunks.push(e.data); };
+    recorder.onstop = async () => {
+        clearTimeout(voiceState.recTimer);
+        stream.getTracks().forEach(t => t.stop());
+        voiceState.recorder = null;
+        const blob = new Blob(voiceState.chunks, { type: recorder.mimeType || mime || 'audio/webm' });
+        voiceState.chunks = [];
+        if (blob.size < 1200) { voiceSetPhase('idle', 'Ses duyamadım. Tekrar deneyin.'); return; }
+        if (blob.size > 650 * 1024) { voiceSetPhase('idle', 'Kayıt çok uzun oldu. Daha kısa sorun.'); return; }
+        voiceSetPhase('thinking', 'Sesiniz yazıya çevriliyor…');
+        try {
+            const b64 = await new Promise((resolve, reject) => {
+                const fr = new FileReader();
+                fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+                fr.onerror = reject;
+                fr.readAsDataURL(blob);
+            });
+            const r = await API.request('POST', '/api/voice/transcribe', { audio: b64, mime: blob.type, lang: voiceLang() });
+            const text = (r?.text || '').trim();
+            if (text) voiceAsk(text);
+            else voiceSetPhase('idle', 'Ses duyamadım. Tekrar deneyin.');
+        } catch (err) {
+            voiceSetPhase('idle', err.message || 'Ses yazıya çevrilemedi.');
+        }
+    };
+    recorder.start();
+    voiceSetPhase('listening', 'Dinliyorum… Bitirince tekrar dokunun');
+    voiceState.recTimer = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 30000);
+}
+
+function voiceMicClick() {
+    if (voiceState.phase === 'listening') return voiceStopListening();
+    if (voiceState.phase === 'speaking') return voiceStopSpeaking();
+    voiceStartListening();
+}
+
+async function voiceClear() {
+    if (!confirm('Sohbet geçmişi temizlensin mi?')) return;
+    voiceStopSpeaking();
+    try { await API.request('DELETE', '/api/voice/history'); } catch (_) { /* sessiz */ }
+    voiceState.messages = [];
+    voiceRender();
+}
+
+// Sayfadan çıkınca mikrofon ve ses kapanır.
+function voiceTeardown() {
+    voiceStopListening();
+    voiceStopSpeaking();
+}
+
+async function loadVoicePage() {
+    const content = document.getElementById('pageContent');
+    if (!content) return;
+    content.innerHTML = `
+        <div class="chatbot-page voice-page" data-phase="idle">
+            <div class="chatbot-header">
+                <div class="chatbot-header__title">
+                    <i class="fas fa-headset" aria-hidden="true"></i>
+                    <div><h2>Sesli Asistan</h2><p id="voiceSubtitle">Konuşarak sorun, sesli cevap alın</p></div>
+                </div>
+                <button type="button" class="chatbot-clear-btn" id="voiceClear" aria-label="Sohbeti temizle"><i class="fas fa-trash-can" aria-hidden="true"></i><span>Temizle</span></button>
+            </div>
+            <div class="chatbot-stream" id="voiceStream" aria-live="polite"></div>
+            <div class="voice-controls">
+                <button type="button" class="voice-mic" id="voiceMic" aria-pressed="false" aria-label="Konuşarak sor"><i class="fas fa-microphone" aria-hidden="true"></i></button>
+                <p class="voice-status" id="voiceStatus" role="status"></p>
+                <div class="voice-toggles">
+                    <label class="voice-toggle"><input type="checkbox" id="voiceSpeakOn" checked> <span>Cevapları sesli oku</span></label>
+                    <label class="voice-toggle"><input type="checkbox" id="voiceHandsFree"> <span>Cevaptan sonra beni yine dinle</span></label>
+                </div>
+            </div>
+            <form class="chatbot-input-bar" id="voiceForm">
+                <label for="voiceInput" class="sr-only">Sorunuz</label>
+                <input id="voiceInput" type="text" placeholder="Ya da sorunuzu yazın…" maxlength="600" autocomplete="off">
+                <button type="submit" id="voiceSend" class="chatbot-send-btn" aria-label="Gönder"><i class="fas fa-paper-plane" aria-hidden="true"></i></button>
+            </form>
+        </div>`;
+    voiceState.messages = [];
+    voiceState.busy = false;
+    voiceState.speakOn = true;
+    voiceState.handsFree = false;
+    document.getElementById('voiceForm').addEventListener('submit', e => { e.preventDefault(); voiceAsk(document.getElementById('voiceInput').value); });
+    document.getElementById('voiceClear').addEventListener('click', voiceClear);
+    document.getElementById('voiceMic').addEventListener('click', voiceMicClick);
+    document.getElementById('voiceSpeakOn').addEventListener('change', e => { voiceState.speakOn = e.target.checked; if (!e.target.checked) voiceStopSpeaking(); });
+    document.getElementById('voiceHandsFree').addEventListener('change', e => { voiceState.handsFree = e.target.checked; });
+    document.getElementById('voiceStream').addEventListener('click', e => {
+        const chip = e.target.closest('[data-voice-q]');
+        if (chip) return voiceAsk(chip.getAttribute('data-voice-q'));
+        const rp = e.target.closest('[data-voice-replay]');
+        if (rp) voiceSpeak(voiceState.messages[Number(rp.getAttribute('data-voice-replay'))]);
+    });
+    if (window.speechSynthesis) window.speechSynthesis.getVoices(); // ses listesini önceden yükle
+    voiceRender();
+    voiceSetPhase('idle');
+    try {
+        voiceState.cfg = await API.request('GET', `/api/voice/config?_=${Date.now()}`);
+    } catch (_) { voiceState.cfg = null; }
+    const sub = document.getElementById('voiceSubtitle');
+    if (sub && voiceState.cfg) {
+        sub.textContent = voiceState.cfg.mode === 'ai'
+            ? (voiceState.cfg.web_search ? 'Uygulama verileri ve güncel web bilgisiyle cevap verir' : 'Uygulama verileriyle cevap verir')
+            : 'Uygulamadaki satış verileriyle cevap verir';
+    }
+    if (!voiceMicAvailable()) {
+        const hf = document.getElementById('voiceHandsFree');
+        if (hf) hf.closest('label').hidden = true;
+    }
+    voiceSetPhase('idle');
 }
 
 

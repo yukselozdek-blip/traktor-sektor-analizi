@@ -14333,3 +14333,51 @@ body.is-brand-banner .be-kpi-grid {
 }
 .admin-entry-btn:hover { filter: brightness(1.08); }
 .admin-entry-btn:focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
+
+/* ===== Sesli Asistan ===== */
+.voice-controls {
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    padding: 16px 22px 10px; background: var(--bg-card); border-top: 1px solid var(--border-color);
+}
+.voice-mic {
+    width: 72px; height: 72px; border-radius: 50%; border: none; cursor: pointer; font-size: 26px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--brand-primary); color: var(--on-brand, #fff);
+    box-shadow: 0 6px 20px rgba(var(--brand-primary-rgb), 0.35); transition: transform .12s, opacity .15s;
+}
+.voice-mic:hover:not(:disabled) { transform: scale(1.04); }
+.voice-mic:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+.voice-mic:focus-visible { outline: 3px solid var(--brand-primary); outline-offset: 4px; }
+.voice-page[data-phase="listening"] .voice-mic { background: var(--danger); animation: voicePulse 1.4s infinite ease-out; }
+.voice-page[data-phase="speaking"] .voice-mic { background: var(--info); }
+.voice-page[data-phase="speaking"] .voice-mic i::before { content: "\f04d"; }
+.voice-page[data-phase="thinking"] .voice-mic i::before { content: "\f110"; }
+@keyframes voicePulse {
+    0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }
+    100% { box-shadow: 0 0 0 22px rgba(239, 68, 68, 0); }
+}
+.voice-status { margin: 0; min-height: 18px; font-size: 13px; color: var(--text-secondary); text-align: center; }
+.voice-toggles { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: center; }
+.voice-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
+.voice-toggle[hidden] { display: none; }
+.voice-toggle input { accent-color: var(--brand-primary); }
+.voice-msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.voice-chip {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; color: var(--text-muted); background: var(--bg-card-hover); border: 1px solid var(--border-color);
+}
+.voice-replay {
+    margin-left: auto; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--border-color);
+    background: transparent; color: var(--text-secondary); cursor: pointer;
+}
+.voice-replay:hover { color: var(--text-primary); background: var(--bg-card-hover); }
+.voice-replay:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+.voice-page .chatbot-stream { min-height: 0; }
+@media (prefers-reduced-motion: reduce) {
+    .voice-page[data-phase="listening"] .voice-mic { animation: none; }
+    .voice-mic { transition: none; }
+}
+@media (max-width: 768px) {
+    .voice-mic { width: 64px; height: 64px; font-size: 22px; }
+    .voice-controls { padding: 12px 14px 8px; }
+}

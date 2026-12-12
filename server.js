@@ -89,6 +89,8 @@ const cspDirectives = {
     imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
     fontSrc: ["'self'", 'data:'],
     connectSrc: ["'self'", 'https://accounts.google.com'],
+    // Sesli asistan: sunucudan gelen MP3 cevap blob: adresinden çalınır
+    mediaSrc: ["'self'", 'blob:'],
     frameSrc: ['https://accounts.google.com'],
     objectSrc: ["'none'"],
     baseUri: ["'self'"],
@@ -102,7 +104,8 @@ app.use(helmet({
     crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' } // Google ile giriş penceresi için
 }));
 app.use((req, res, next) => {
-    res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    // Mikrofon yalnızca kendi sayfalarımıza açık (sesli asistan); diğerleri kapalı.
+    res.set('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=(), usb=()');
     next();
 });
 app.use('/api/billing/webhook/stripe', express.raw({ type: '*/*', limit: '1mb' }));
@@ -7010,6 +7013,7 @@ require('./src/routes/governance')(app, { pool, authMiddleware, adminOnly });
 require('./src/routes/admin-console')(app, { pool, authMiddleware, invalidatePasswordChangedCache, SAFE_EMAIL });
 require('./src/routes/org-self')(app, { pool, authMiddleware, SAFE_EMAIL, sendOrgInviteEmail });
 require('./src/routes/chatbot')(app, { authMiddleware, requireFeature, requireAiQuota, recordAiUsage, resolveAssistantQuestion, normalizeSearchText });
+require('./src/routes/voice-assistant')(app, { pool, authMiddleware, requireFeature, requireAiQuota, recordAiUsage, resolveAssistantQuestion, getLatestSalesPeriod, legacyEngineKeySet: !!MINIMAX_API_KEY });
 
 require('./src/routes/seed-admin')(app, { pool, authMiddleware, adminOnly, errMsg });
 

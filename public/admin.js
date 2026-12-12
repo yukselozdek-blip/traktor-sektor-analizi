@@ -12,9 +12,10 @@
         users: { title: 'Kullanıcılar', perm: 'users.read' },
         staff: { title: 'Ekip & Roller', perm: 'staff.manage' },
         features: { title: 'Özellikler', perm: 'orgs.read' },
-        audit: { title: 'Denetim Kaydı', perm: 'audit.read' }
+        audit: { title: 'Denetim Kaydı', perm: 'audit.read' },
+        ai: { title: 'Yapay Zekâ Araçları', perm: 'ai.manage' }
     };
-    var ROUTE_ORDER = ['overview', 'orgs', 'users', 'staff', 'features', 'audit'];
+    var ROUTE_ORDER = ['overview', 'orgs', 'users', 'staff', 'features', 'audit', 'ai'];
 
     var STATUS_LABELS = { trial: 'Deneme', active: 'Aktif', suspended: 'Askıda', expired: 'Süresi doldu' };
     var STATUS_KIND = { trial: 'info', active: 'ok', suspended: 'danger', expired: 'muted' };
@@ -59,6 +60,7 @@
         org: null,
         orgTab: 'general',
         userDetail: null,
+        ai: null,
         seq: 0,
         dlgSeq: 0
     };
@@ -615,7 +617,8 @@
             users: cur.id ? renderUserDetail : renderUsers,
             staff: renderStaff,
             features: renderFeatures,
-            audit: renderAudit
+            audit: renderAudit,
+            ai: renderAi
         };
         var fn = handlers[name];
         window.scrollTo(0, 0);
@@ -1656,6 +1659,146 @@
         if (await action(function () {
             return api('PUT', API + '/features/' + encodeURIComponent(key), { is_enabled: next });
         }, next ? 'Özellik açıldı.' : 'Özellik kapatıldı.')) route();
+    };
+
+    /* ---------- Yapay Zekâ Araçları ---------- */
+
+    var AI_STT_OPTIONS = [['browser', 'Tarayıcı (ücretsiz, Chrome/Edge/Safari)'], ['openai', 'OpenAI ses tanıma (tüm tarayıcılar, ücretli)']];
+    var AI_TTS_OPTIONS = [['browser', 'Tarayıcı sesi (ücretsiz)'], ['openai', 'OpenAI doğal ses (ücretli)']];
+
+    function aiProvider(key) {
+        var list = arr(state.ai && state.ai.catalog && state.ai.catalog.providers);
+        for (var i = 0; i < list.length; i++) if (list[i].key === key) return list[i];
+        return list[0] || { key: key, label: key, models: [] };
+    }
+
+    function aiKeyStatus(set, masked, unreadable) {
+        if (unreadable) return badge('danger', 'Okunamıyor, yeniden girin');
+        return set ? badge('ok', 'Kayıtlı ' + masked) : badge('muted', 'Girilmedi');
+    }
+
+    async function renderAi(seq) {
+        setTitle('Yapay Zekâ Araçları');
+        setView(loadingHtml());
+        var d = await api('GET', API + '/ai-settings');
+        if (seq !== state.seq) return;
+        state.ai = d;
+        renderAiForm();
+    }
+
+    function renderAiForm() {
+        var d = state.ai || {};
+        var s = d.settings || {};
+        var cat = d.catalog || {};
+        var prov = aiProvider(s.provider);
+        var providerOpts = arr(cat.providers).map(function (p) { return [p.key, p.label]; });
+        var voiceOpts = arr(cat.tts_voices).map(function (v) { return [v, v]; });
+        var models = arr(prov.models).map(function (m) { return '<option value="' + escapeHtml(m) + '"></option>'; }).join('');
+        var keyHint = prov.key_hint ? ' Örnek biçim: ' + prov.key_hint : '';
+
+        var status = !s.enabled
+            ? badge('muted', 'Kapalı: müşteriler temel asistanı kullanıyor')
+            : (s.api_key_set && s.model ? badge('ok', 'Açık: ' + prov.label + ' · ' + s.model) : badge('danger', 'Açık ama model veya anahtar eksik'));
+
+        setView(
+            '<div class="callout callout-warn" role="note"><i class="fas fa-shield-halved" aria-hidden="true"></i>' +
+            '<p>API anahtarları sunucuda şifreli saklanır ve bir daha gösterilmez; burada yalnızca son 4 karakteri görünür. ' +
+            'Sağlayıcı ücretleri anahtarın sahibi olan hesaba yansır.</p></div>' +
+            '<section class="section"><h2>Durum</h2><p>' + status + '</p>' +
+            '<p class="field-help">Kapalıyken veya anahtar yokken Sesli Asistan uygulamadaki mevcut veri asistanıyla cevap verir (web araması olmadan).</p></section>' +
+            '<section class="section"><h2>Model ve anahtar</h2>' +
+            '<form data-form="aiSettings" class="form-grid" novalidate>' +
+            '<div class="field wide field-check"><label class="check-label" for="ai_enabled"><input type="checkbox" id="ai_enabled" name="enabled"' + (s.enabled ? ' checked' : '') + '> <span>Yapay zekâ destekli sesli asistanı aç</span></label></div>' +
+            '<div class="field"><label for="ai_provider">Sağlayıcı</label><select id="ai_provider" name="provider" data-change="ai-provider">' + selectOptions(providerOpts, s.provider) + '</select></div>' +
+            '<div class="field"><label for="ai_model">Model</label><input id="ai_model" name="model" type="text" list="ai_models" maxlength="100" value="' + escapeHtml(s.model || '') + '" placeholder="Listeden seçin veya yazın" autocomplete="off" aria-describedby="ai_model_h">' +
+            '<datalist id="ai_models">' + models + '</datalist><p class="field-help" id="ai_model_h">Sağlayıcının panelindeki model adını aynen yazın.</p></div>' +
+            '<div class="field wide"' + (prov.needs_base_url ? '' : ' hidden') + ' id="ai_base_wrap"><label for="ai_base">Uç nokta adresi</label><input id="ai_base" name="base_url" type="url" maxlength="300" value="' + escapeHtml(s.base_url || '') + '" placeholder="https://api.ornek.com/v1" autocomplete="off" aria-describedby="ai_base_h">' +
+            '<p class="field-help" id="ai_base_h">OpenAI uyumlu sağlayıcının adresi (yalnızca https).</p></div>' +
+            '<div class="field wide"><label for="ai_key">API anahtarı</label><p>' + aiKeyStatus(s.api_key_set, s.api_key_masked, s.api_key_unreadable) + '</p>' +
+            '<input id="ai_key" name="api_key" type="password" maxlength="400" value="" placeholder="' + (s.api_key_set ? 'Değiştirmek için yeni anahtarı yapıştırın' : 'Anahtarı yapıştırın') + '" autocomplete="new-password" spellcheck="false" aria-describedby="ai_key_h">' +
+            '<p class="field-help" id="ai_key_h">Boş bırakırsanız mevcut anahtar korunur.' + escapeHtml(keyHint) + '</p>' +
+            (s.api_key_set ? '<label class="check-label" for="ai_key_clear"><input type="checkbox" id="ai_key_clear" name="clear_api_key"> <span>Kayıtlı anahtarı sil</span></label>' : '') + '</div>' +
+            '<div class="field wide field-check"><label class="check-label" for="ai_web"><input type="checkbox" id="ai_web" name="web_search"' + (s.web_search ? ' checked' : '') + '> <span>Güncel dünya bilgisi için web aramasını kullan</span></label>' +
+            '<p class="field-help">OpenAI, Claude ve Gemini destekler. Sağlayıcı arama başına ayrıca ücret alabilir.</p></div>' +
+            '<h3 class="wide">Ses</h3>' +
+            '<div class="field"><label for="ai_stt">Konuşmayı yazıya çevirme</label><select id="ai_stt" name="stt_mode">' + selectOptions(AI_STT_OPTIONS, s.stt_mode) + '</select></div>' +
+            '<div class="field"><label for="ai_tts">Cevabı sesli okuma</label><select id="ai_tts" name="tts_mode">' + selectOptions(AI_TTS_OPTIONS, s.tts_mode) + '</select></div>' +
+            '<div class="field"><label for="ai_voice">OpenAI ses tonu</label><select id="ai_voice" name="tts_voice">' + selectOptions(voiceOpts, s.tts_voice) + '</select></div>' +
+            '<div class="field"><label for="ai_vkey">OpenAI ses anahtarı (isteğe bağlı)</label><p>' + aiKeyStatus(s.voice_api_key_set, s.voice_api_key_masked, s.voice_api_key_unreadable) + '</p>' +
+            '<input id="ai_vkey" name="voice_api_key" type="password" maxlength="400" value="" placeholder="sk-..." autocomplete="new-password" spellcheck="false" aria-describedby="ai_vkey_h">' +
+            '<p class="field-help" id="ai_vkey_h">OpenAI ses seçenekleri için gerekir. Sağlayıcı OpenAI ise ana anahtar kullanılır.</p>' +
+            (s.voice_api_key_set ? '<label class="check-label" for="ai_vkey_clear"><input type="checkbox" id="ai_vkey_clear" name="clear_voice_api_key"> <span>Kayıtlı ses anahtarını sil</span></label>' : '') + '</div>' +
+            '<h3 class="wide">Kullanım ve üslup</h3>' +
+            '<div class="field"><label for="ai_limit">Kullanıcı başına günlük soru sınırı</label><input id="ai_limit" name="daily_limit" type="number" min="0" max="10000" step="1" inputmode="numeric" value="' + escapeHtml(s.daily_limit) + '" aria-describedby="ai_limit_h">' +
+            '<p class="field-help" id="ai_limit_h">0 sınırsız demektir. Planın aylık AI sorgu kotası ayrıca geçerlidir; yöneticiler bu sınırdan muaftır.</p></div>' +
+            '<div class="field wide"><label for="ai_persona">Asistana ek talimat (isteğe bağlı)</label><textarea id="ai_persona" name="persona" rows="4" maxlength="2000" aria-describedby="ai_persona_h">' + escapeHtml(s.persona || '') + '</textarea>' +
+            '<p class="field-help" id="ai_persona_h">Örnek: "Kendini Tarım Traktör asistanı olarak tanıt, fiyat tavsiyesi verme."</p></div>' +
+            '<div class="form-actions wide">' +
+            '<button type="button" class="btn btn-secondary" data-act="ai-test"' + (s.api_key_set && s.model ? '' : ' disabled') + '><i class="fas fa-plug" aria-hidden="true"></i> Bağlantıyı test et</button>' +
+            '<button type="submit" class="btn btn-primary">Kaydet</button></div>' +
+            '<p class="field-help wide">Test, kayıtlı ayarlarla sağlayıcıya çok kısa bir istek gönderir ve küçük bir ücret doğurabilir.</p>' +
+            '<p class="wide" id="ai_test_result" role="status"></p>' +
+            '</form></section>'
+        );
+    }
+
+    CHANGES['ai-provider'] = function (sel) {
+        var prov = aiProvider(sel.value);
+        var dl = document.getElementById('ai_models');
+        if (dl) dl.innerHTML = arr(prov.models).map(function (m) { return '<option value="' + escapeHtml(m) + '"></option>'; }).join('');
+        var wrap = document.getElementById('ai_base_wrap');
+        if (wrap) wrap.hidden = !prov.needs_base_url;
+        var model = document.getElementById('ai_model');
+        if (model && arr(prov.models).length && arr(prov.models).indexOf(model.value) === -1) model.value = prov.models[0];
+    };
+
+    FORMS.aiSettings = async function (form) {
+        var val = function (n) { var el = form.querySelector('[name="' + n + '"]'); return el ? String(el.value).trim() : ''; };
+        var checked = function (n) { var el = form.querySelector('[name="' + n + '"]'); return !!(el && el.checked); };
+        var limit = Number(val('daily_limit'));
+        if (!Number.isInteger(limit) || limit < 0 || limit > 10000) return toast('err', 'Günlük soru sınırı 0 ile 10000 arasında bir tam sayı olmalı.');
+        var body = {
+            enabled: checked('enabled'),
+            provider: val('provider'),
+            model: val('model'),
+            base_url: val('base_url'),
+            web_search: checked('web_search'),
+            stt_mode: val('stt_mode'),
+            tts_mode: val('tts_mode'),
+            tts_voice: val('tts_voice'),
+            daily_limit: limit,
+            persona: val('persona')
+        };
+        if (body.enabled && !body.model) return toast('err', 'Asistanı açmak için model adını girin.');
+        var key = val('api_key');
+        var vkey = val('voice_api_key');
+        if (checked('clear_api_key')) body.clear_api_key = true;
+        else if (key) body.api_key = key;
+        if (checked('clear_voice_api_key')) body.clear_voice_api_key = true;
+        else if (vkey) body.voice_api_key = vkey;
+        var out = null;
+        if (await action(async function () { out = await api('PUT', API + '/ai-settings', body); }, 'Yapay zekâ ayarları kaydedildi.')) {
+            if (out && out.settings && state.ai) state.ai.settings = out.settings;
+            renderAiForm();
+        }
+    };
+
+    ACTIONS['ai-test'] = async function (btn) {
+        var out = document.getElementById('ai_test_result');
+        btn.disabled = true;
+        if (out) out.textContent = 'Sağlayıcıya bağlanılıyor…';
+        try {
+            var r = await api('POST', API + '/ai-settings/test');
+            if (out) {
+                out.innerHTML = r && r.ok
+                    ? badge('ok', 'Bağlantı çalışıyor') + ' ' + escapeHtml((r.model || '') + ' cevap verdi (' + fmtNum(r.elapsed_ms) + ' ms).')
+                    : badge('danger', 'Bağlanamadı') + ' ' + escapeHtml((r && r.error) || 'Bilinmeyen hata');
+            }
+        } catch (e) {
+            if (out && e && e.status !== 401) out.innerHTML = badge('danger', 'Bağlanamadı') + ' ' + escapeHtml(e.message || '');
+        } finally {
+            btn.disabled = false;
+        }
     };
 
     /* ---------- Başlat ---------- */
