@@ -12340,7 +12340,7 @@ function voiceCallMarkup(p) {
                 <span class="voice-orb__core" aria-hidden="true"><i class="fas fa-microphone voice-orb__icon"></i></span>
             </button>
             <p class="voice-call__status" id="${p}CallStatus" role="status"></p>
-            <p class="voice-call__live" id="${p}LiveNote" hidden><span class="voice-call__live-dot" aria-hidden="true"></span>Mikrofon açık, görüşme sürüyor</p>
+            <p class="voice-call__live" id="${p}LiveNote" hidden><span class="voice-call__live-dot" aria-hidden="true"></span>Mikrofon açık</p>
             <button type="button" class="voice-call__hangup" id="${p}Hangup" hidden><i class="fas fa-phone-slash" aria-hidden="true"></i><span>Görüşmeyi bitir</span></button>
         </div>
         <p class="voice-call__caption" id="${p}Caption" data-i18n-skip></p>
@@ -12542,11 +12542,12 @@ function voiceSetPhase(phase, text) {
         speaking: 'Cevap okunuyor… Durdurmak için dokunun'
     };
     if (st) st.textContent = text || labels[phase] || '';
+    // Görüşme ekranında kısa, büyük yazı: telefonda bir bakışta okunsun.
     const callLabels = {
-        idle: 'Konuşmak için küreye bir kez dokunun',
+        idle: 'Dokunun ve konuşun',
         listening: 'Dinliyorum',
         thinking: 'Düşünüyorum',
-        speaking: 'Konuşuyor · sözünü kesmek için dokunun'
+        speaking: 'Konuşuyorum'
     };
     const cs = voiceEl('CallStatus');
     if (cs) {
@@ -12966,13 +12967,13 @@ function voiceLiveEnabled() {
         && !!window.VoiceLive && !voiceState.liveFailed;
 }
 const VOICE_LIVE_TEXT = {
-    connecting: ['thinking', 'Bağlanıyorum…'],
-    listening: ['listening', 'Sizi dinliyorum, konuşabilirsiniz'],
-    hearing: ['listening', 'Dinliyorum…'],
-    thinking: ['thinking', 'Düşünüyorum…'],
-    tool: ['thinking', 'Verilere bakıyorum…'],
-    speaking: ['speaking', 'Konuşuyorum, sözümü kesebilirsiniz'],
-    reconnecting: ['thinking', 'Bağlantı yenileniyor, bir saniye…']
+    connecting: ['thinking', 'Bağlanıyor…'],
+    listening: ['listening', 'Dinliyorum'],
+    hearing: ['listening', 'Dinliyorum'],
+    thinking: ['thinking', 'Düşünüyorum'],
+    tool: ['thinking', 'Bakıyorum'],
+    speaking: ['speaking', 'Konuşuyorum'],
+    reconnecting: ['thinking', 'Bağlanıyor…']
 };
 function voiceLiveUi(on) {
     const root = voiceEl('Root');
@@ -12995,7 +12996,7 @@ function voiceLiveStart() {
         requestSession: (idx, handle) => API.request('POST', '/api/voice/live/session',
             handle ? { lang, model_index: idx, resume_handle: handle } : { lang, model_index: idx }, { timeoutMs: 20000 }),
         runTool: async (name, args) => {
-            const r = await API.request('POST', '/api/voice/live/tool', { name, args }, { timeoutMs: 60000 });
+            const r = await API.request('POST', '/api/voice/live/tool', { name, args, lang }, { timeoutMs: 60000 });
             return (r && r.result) || '';
         },
         onState: st => {

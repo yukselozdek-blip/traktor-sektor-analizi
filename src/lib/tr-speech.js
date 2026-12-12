@@ -152,6 +152,23 @@ function unitWord(u) {
 
 const spellLetters = s => Array.from(s).map(c => LETTERS[c] || LETTERS[c.toLocaleUpperCase('tr')] || c).join(' ');
 
+// Model kodları: harf + rakam ("TD5.110", "T6.180", "MF240", "5050E"). Harfler Türkçe adlarıyla, sayılar Türkçe.
+const MODEL_CODE_SRC = `${NOT_WORD_BEFORE}([A-ZÇĞİÖŞÜ]{1,4})([-\\s]?)(\\d+(?:[./]\\d+)*)([A-ZÇĞİÖŞÜ]{0,3})${NOT_WORD_AFTER}`;
+const NUM_SUFFIX_SRC = `${NOT_WORD_BEFORE}(\\d{1,5})([A-ZÇĞİÖŞÜ]{1,3})${NOT_WORD_AFTER}`;
+function spellModelCodes(input) {
+    let t = input;
+    t = t.replace(new RegExp(MODEL_CODE_SRC, 'gu'), (m, pre, sep, num, post) => {
+        // Birim kısaltması, boşlukla ayrılmış uzun büyük harfli sözcük ("TÜİK 2025") ya da tek harf + sade sayı ("A 2025"): dokunma.
+        if (UNITS.some(([re]) => re.test(pre))) return m;
+        if (/\s/.test(sep) && (pre.length > 3 || (pre.length === 1 && !/[./]/.test(num) && !post))) return m;
+        const nums = num.split(/[./]/).map(integerToTurkish).join(' ');
+        return `${spellLetters(pre)} ${nums}${post ? ' ' + spellLetters(post) : ''}`;
+    });
+    t = t.replace(new RegExp(NUM_SUFFIX_SRC, 'gu'), (m, num, post) =>
+        (UNITS.some(([re]) => re.test(post)) ? m : `${integerToTurkish(num)} ${spellLetters(post)}`));
+    return t;
+}
+
 // Ana işlev. lang 'tr' değilse metin olduğu gibi (yalnızca sözlük uygulanmadan) döner.
 function normalizeTurkishSpeech(input, options) {
     const opts = options || {};
@@ -181,15 +198,7 @@ function normalizeTurkishSpeech(input, options) {
     t = t.replace(new RegExp(`(${NUM})\\s?%`, 'g'), (m, a) => `yüzde ${numberTokenToTurkish(a)}`);
 
     // 5) Model kodları: harf + rakam ("TD5.110", "T6.180", "MF240", "5050E"). Harfler Türkçe adlarıyla, sayılar Türkçe.
-    t = t.replace(new RegExp(`${NOT_WORD_BEFORE}([A-ZÇĞİÖŞÜ]{1,4})([-\\s]?)(\\d+(?:[./]\\d+)*)([A-ZÇĞİÖŞÜ]{0,3})${NOT_WORD_AFTER}`, 'gu'), (m, pre, sep, num, post) => {
-        // Birim kısaltması, boşlukla ayrılmış uzun büyük harfli sözcük ("TÜİK 2025") ya da tek harf + sade sayı ("A 2025"): dokunma.
-        if (UNITS.some(([re]) => re.test(pre))) return m;
-        if (/\s/.test(sep) && (pre.length > 3 || (pre.length === 1 && !/[./]/.test(num) && !post))) return m;
-        const nums = num.split(/[./]/).map(integerToTurkish).join(' ');
-        return `${spellLetters(pre)} ${nums}${post ? ' ' + spellLetters(post) : ''}`;
-    });
-    t = t.replace(new RegExp(`${NOT_WORD_BEFORE}(\\d{1,5})([A-ZÇĞİÖŞÜ]{1,3})${NOT_WORD_AFTER}`, 'gu'), (m, num, post) =>
-        (UNITS.some(([re]) => re.test(post)) ? m : `${integerToTurkish(num)} ${spellLetters(post)}`));
+    t = spellModelCodes(t);
 
     // 6) Aralıklar: "960-1000" -> "960 ile 1000" (sayılar 9. adımda okunur). İlk sayının birimi tekrar okunmaz.
     t = t.replace(new RegExp(`${NOT_WORD_BEFORE}(${NUM})\\s?${UNIT_TOKEN}?\\s*[-–—]\\s*(${NUM})(?![0-9])`, 'g'), (m, a, b) => `${a} ile ${b}`);
@@ -210,4 +219,32 @@ function normalizeTurkishSpeech(input, options) {
     return t.replace(/[ \t]+/g, ' ').replace(/ +([,.;:!?])/g, '$1').trim();
 }
 
-module.exports = { normalizeTurkishSpeech, compileLexicon, integerToTurkish, numberTokenToTurkish, ordinalToTurkish };
+// Canlı görüşme için okunuş ipuçları: metinde geçen sözlük terimleri ve model kodlarının Türkçe okunuşu.
+// Metin değiştirilmez (veri sorgusu asıl adlarla çalışsın); model söylerken ipuçlarını kullanır.
+// Dönen dizi: [[yazılış, okunuş], ...] (tekrarsız, en çok max kadar).
+function speechHints(input, options) {
+    const opts = options || {};
+    const max = opts.max || 30;
+    const text = String(input == null ? '' : input);
+    if ((opts.lang || 'tr') !== 'tr' || !text) return [];
+    const compiled = opts.compiled || compileLexicon(opts.lexicon);
+    const out = new Map();
+    const add = (written, say) => {
+        const w = written.trim();
+        if (!w || !say || w === say || out.has(w.toLocaleUpperCase('tr')) || out.size >= max) return;
+        out.set(w.toLocaleUpperCase('tr'), [w, say]);
+    };
+    if (compiled) {
+        for (const m of text.matchAll(compiled.re)) {
+            const idx = m.slice(1, 1 + compiled.list.length).findIndex(g => g !== undefined);
+            if (idx >= 0) add(m[0], compiled.list[idx].say);
+        }
+    }
+    const rest = compiled ? applyLexicon(text, compiled) : text;
+    for (const re of [MODEL_CODE_SRC, NUM_SUFFIX_SRC]) {
+        for (const m of rest.matchAll(new RegExp(re, 'gu'))) add(m[0], spellModelCodes(m[0]));
+    }
+    return Array.from(out.values());
+}
+
+module.exports = { normalizeTurkishSpeech, speechHints, spellModelCodes, compileLexicon, integerToTurkish, numberTokenToTurkish, ordinalToTurkish };

@@ -17,7 +17,7 @@ const { logAdminAudit } = require('../lib/admin-audit');
 const { requirePermission } = require('../middleware/permissions');
 const { createAiSettingsStore, PROVIDERS, TTS_VOICES, MINIMAX_TTS_MODELS, MINIMAX_VOICES, MINIMAX_REGIONS,
     GEMINI_TTS_MODELS, GEMINI_VOICES, GEMINI_PACES, redactSecrets } = require('../lib/ai-settings');
-const { normalizeTurkishSpeech } = require('../lib/tr-speech');
+const { normalizeTurkishSpeech, speechHints } = require('../lib/tr-speech');
 const { createPronunciationStore, validateEntry } = require('../lib/pronunciations');
 
 // Sağlayıcı hata ayrıntısını kayda/yöneticiye göstermeden önce temizler: kayıtlı anahtarlar her zaman gizlenir.
@@ -309,9 +309,12 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             const resumeHandle = typeof b.resume_handle === 'string' && /^[A-Za-z0-9_\-=.:/+]{1,512}$/.test(b.resume_handle) ? b.resume_handle : null;
             let latest = null;
             try { latest = await getLatestSalesPeriod(); } catch (_) { latest = null; }
+            // Okunuş sözlüğü (marka/model adları) sistem talimatına eklenir: model bunları Türkçe aksanla söyler.
+            let compiled = null;
+            try { compiled = await lexicon.compiled(); } catch (_) { compiled = null; }
             const setup = live.buildLiveSetup({
                 model, lang, latest, persona: cfg.persona, voice: cfg.geminiTts.voice,
-                webSearch: cfg.webSearch, queryTool: QUERY_TOOL, resumeHandle
+                webSearch: cfg.webSearch, queryTool: QUERY_TOOL, resumeHandle, lexicon: compiled ? compiled.list : []
             });
             salesLib.addToLiveSetup(setup, SALES_TOOL);
             const tok = await createLiveToken(cfg.geminiTts.key, model);
@@ -345,9 +348,14 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             if (b.name !== QUERY_TOOL.name) return res.status(400).json({ ok: false, error: 'Bilinmeyen araç' });
             const q = String((b.args && b.args.question) || '').replace(/\s+/g, ' ').trim().slice(0, 500);
             if (!q) return res.json({ ok: true, result: 'Soru boş.' });
+            const lang = LANGS[b.lang] ? b.lang : 'tr';
             const r = await resolveAssistantQuestion(q, `voice:${uid}`);
             await recordAiUsage(uid, 'voice_assistant', 'live-data', 0, 0, req);
-            res.json({ ok: true, result: String((r && r.answer) || 'Veri bulunamadı.').slice(0, 6000) });
+            const result = String((r && r.answer) || 'Veri bulunamadı.').slice(0, 6000);
+            // Sonuçta geçen marka/model adlarının Türkçe okunuşu sona eklenir (adların kendisi değişmez).
+            let hints = [];
+            try { hints = speechHints(result, { lang, compiled: await lexicon.compiled() }); } catch (_) { hints = []; }
+            res.json({ ok: true, result: live.withSpeechHints(result, hints) });
         } catch (err) {
             logRouteError(req, err, 'POST /api/voice/live/tool');
             res.status(500).json({ ok: false, error: 'Veri sorgusu çalışmadı' });

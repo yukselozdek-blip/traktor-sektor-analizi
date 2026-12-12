@@ -14755,6 +14755,13 @@ body.is-voice-call { overflow: hidden; }
 }
 .is-call .voice-call__hangup:active { transform: scale(.97); }
 .is-call .voice-call__hangup:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
-.is-call[data-live] .voice-call__status { font-size: 19px; font-weight: 600; color: #f1f5f9; }
-.is-call[data-live][data-phase="listening"] .voice-call__status { color: #67e8f9; }
+/* Durum yazısı: kısa ve büyük, koyu zeminde yüksek karşıtlık (telefonda bir bakışta okunur). */
+.is-call .voice-call__status {
+    min-height: 1.2em; font-size: clamp(26px, 7vw, 38px); font-weight: 700; line-height: 1.2; letter-spacing: .2px;
+    color: #ffffff; text-shadow: 0 2px 12px rgba(2, 6, 23, .6);
+}
+.is-call[data-phase="listening"] .voice-call__status { color: #67e8f9; }
+.is-call .voice-call__status.is-alert { font-size: clamp(18px, 4.8vw, 22px); font-weight: 600; line-height: 1.45; color: #fde68a; max-width: 30ch; }
+.is-call .voice-call__live:not([hidden]) { font-size: 17px; font-weight: 600; color: rgba(226, 232, 240, .9); }
+.is-call .voice-call__live-dot { width: 12px; height: 12px; }
 @media (prefers-reduced-motion: reduce) { .voice-call__live-dot { animation: none; } }
