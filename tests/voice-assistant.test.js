@@ -480,5 +480,48 @@ describe('sesli asistan uçları', { skip: SKIP_DB && SKIP_REASON }, () => {
         assert.equal((await s.api('POST', '/api/admin/console/ai-settings/test-voice', { token: viewer.token, body: { lang: 'tr' } })).status, 403);
         const mmClear = await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { clear_minimax_api_key: true, tts_mode: 'browser' } });
         assert.equal(mmClear.json.settings.minimax_api_key_set, false);
+
+        // Google Gemini sesi: geçersiz değer 400; ayrı Google anahtarı maskeli ve asla geri gösterilmez.
+        assert.equal((await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { gemini_voice: 'Yok' } })).status, 400);
+        assert.equal((await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { gemini_pace: 'turbo' } })).status, 400);
+        const gem = await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { tts_mode: 'gemini', gemini_api_key: FAKE_KEY, gemini_voice: 'Kore', gemini_pace: 'slow', gemini_style: 'Sakin konuş' } });
+        assert.equal(gem.status, 200, gem.text);
+        assert.ok(!gem.text.includes(FAKE_KEY));
+        assert.equal(gem.json.settings.gemini_api_key_masked, '••••9876');
+        assert.equal(gem.json.settings.gemini_voice, 'Kore');
+        assert.equal(gem.json.settings.gemini_pace, 'slow');
+        const gcat = await s.api('GET', '/api/admin/console/ai-settings', { token: admin.token });
+        assert.ok(gcat.json.catalog.gemini_voices.includes('Kore'));
+        assert.ok(!gcat.text.includes(FAKE_KEY));
+        const gClear = await s.api('PUT', '/api/admin/console/ai-settings', { token: admin.token, body: { clear_gemini_api_key: true, tts_mode: 'browser' } });
+        assert.equal(gClear.json.settings.gemini_api_key_set, false);
+    });
+
+    it('okunuş sözlüğü: başlangıç kayıtları var, yetki ister, ekle/çakışma/düzenle/sil ve önizleme çalışır', async () => {
+        const u = await userOn(planAi);
+        const P = '/api/admin/console/ai-pronunciations';
+        assert.equal((await s.api('GET', P, { token: u.token })).status, 403);
+        assert.equal((await s.api('POST', P, { token: viewer.token, body: { term: 'X', say: 'y' } })).status, 403);
+        const list = await s.api('GET', P, { token: admin.token });
+        assert.equal(list.status, 200, list.text);
+        assert.ok(list.json.items.some(i => i.term === 'JOHN DEERE' && i.is_seed));
+        assert.equal((await s.api('POST', P, { token: admin.token, body: { term: '', say: 'x' } })).status, 400);
+        assert.equal((await s.api('POST', P, { token: admin.token, body: { term: '<b>', say: 'x' } })).status, 400);
+        assert.equal((await s.api('POST', P, { token: admin.token, body: { term: 'john deere', say: 'x' } })).status, 409);
+        const add = await s.api('POST', P, { token: admin.token, body: { term: 'TD5.110', say: 'Te De beş yüz on' } });
+        assert.equal(add.status, 201, add.text);
+        const id = add.json.item.id;
+        const pv = await s.api('POST', P + '/preview', { token: admin.token, body: { text: 'TD5.110 ve 960-1000 HP' } });
+        assert.equal(pv.status, 200, pv.text);
+        assert.equal(pv.json.speech, 'Te De beş yüz on ve dokuz yüz altmış ile bin beygir gücü');
+        const upd = await s.api('PUT', `${P}/${id}`, { token: admin.token, body: { say: 'Te De beş yüz on', enabled: false } });
+        assert.equal(upd.status, 200, upd.text);
+        assert.equal(upd.json.item.enabled, false);
+        assert.equal((await s.api('PUT', `${P}/abc`, { token: admin.token, body: { say: 'x' } })).status, 400);
+        assert.equal((await s.api('DELETE', `${P}/${id}`, { token: admin.token })).status, 200);
+        assert.equal((await s.api('DELETE', `${P}/${id}`, { token: admin.token })).status, 404);
+        const sug = await s.api('GET', P + '/suggestions', { token: admin.token });
+        assert.equal(sug.status, 200, sug.text);
+        assert.ok(Array.isArray(sug.json.items));
     });
 });

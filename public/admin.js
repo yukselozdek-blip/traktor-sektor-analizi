@@ -1690,7 +1690,15 @@
     /* ---------- Yapay Zekâ Araçları ---------- */
 
     var AI_STT_OPTIONS = [['browser', 'Tarayıcı (ücretsiz, Chrome/Edge/Safari)'], ['openai', 'OpenAI ses tanıma (tüm tarayıcılar, ücretli)']];
-    var AI_TTS_OPTIONS = [['browser', 'Tarayıcı sesi (ücretsiz)'], ['openai', 'OpenAI doğal ses (ücretli)'], ['minimax', 'MiniMax doğal ses (ücretli)']];
+    var AI_TTS_OPTIONS = [['browser', 'Tarayıcı sesi (ücretsiz)'], ['openai', 'OpenAI doğal ses (ücretli)'], ['minimax', 'MiniMax doğal ses (ücretli)'],
+        ['gemini', 'Google Gemini doğal ses (ücretli)']];
+    var AI_GM_MODEL_LABELS = {
+        'gemini-3.8-flash-tts': 'gemini-3.8-flash-tts (önerilen)',
+        'gemini-3.8-flash-lite-tts': 'gemini-3.8-flash-lite-tts (daha hızlı, daha ucuz)',
+        'gemini-2.5-pro-preview-tts': 'gemini-2.5-pro-preview-tts (önceki sürüm)'
+    };
+    var AI_GM_VOICE_NOTES = { Sulafat: 'sıcak', Achird: 'samimi', Kore: 'kararlı', Aoede: 'ferah', Leda: 'genç', Despina: 'yumuşak', Charon: 'bilgilendirici', Puck: 'neşeli', Fenrir: 'heyecanlı', Orus: 'kararlı', Zephyr: 'parlak', Gacrux: 'olgun', Achernar: 'yumuşak', Iapetus: 'net', Erinome: 'net', Algieba: 'akıcı', Schedar: 'dengeli', Vindemiatrix: 'nazik', Sadachbia: 'canlı', Umbriel: 'rahat', Callirrhoe: 'rahat', Autonoe: 'parlak', Enceladus: 'nefesli', Algenib: 'boğuk', Rasalgethi: 'bilgilendirici', Laomedeia: 'neşeli', Alnilam: 'kararlı', Pulcherrima: 'açık sözlü', Zubenelgenubi: 'gündelik', Sadaltager: 'bilgili' };
+    var AI_GM_PACES = [['normal', 'Normal'], ['slow', 'Yavaş ve net'], ['fast', 'Biraz hızlı']];
     var AI_MM_MODEL_LABELS = {
         'speech-2.8-turbo': 'speech-2.8-turbo (hızlı, daha ucuz)',
         'speech-2.8-hd': 'speech-2.8-hd (en yüksek kalite)',
@@ -1743,10 +1751,92 @@
             '<div class="field"><label for="ai_mm_region">Ayrı anahtarın bölgesi</label><select id="ai_mm_region" name="minimax_region" aria-describedby="ai_mm_region_h">' + selectOptions(AI_MM_REGIONS, s.minimax_region) + '</select>' +
             '<p class="field-help" id="ai_mm_region_h">Yalnızca ayrı anahtar için geçerlidir. Ana anahtar kullanılırken kayıtlı uç nokta adresinin bölgesi kullanılır.</p></div>' +
             '<div class="field"><label for="ai_mm_test_lang">Sesi dene</label><select id="ai_mm_test_lang">' + selectOptions(AI_MM_LANGS, 'tr') + '</select>' +
-            '<button type="button" class="btn btn-secondary" data-act="ai-voice-test"><i class="fas fa-volume-high" aria-hidden="true"></i> Örnek cümleyi dinle</button>' +
+            '<button type="button" class="btn btn-secondary" data-act="ai-voice-test" data-provider="minimax"><i class="fas fa-volume-high" aria-hidden="true"></i> Örnek cümleyi dinle</button>' +
             '<p class="field-help">Önce Kaydet\'e basın; deneme kayıtlı ayarlarla kısa bir cümle seslendirir ve çok küçük bir ücret doğurur.</p>' +
             '<p id="ai_mm_test_result" role="status"></p></div>' +
             '</div>';
+    }
+
+    // Sağlayıcı Google Gemini iken tek Google anahtarının neleri kapsadığını anlatır.
+    var AI_GOOGLE_NOTE = 'Tek Google (Gemini) anahtarı üç işi birden görür: sohbet (Gemini modeli), Google web araması ve Gemini doğal sesi. Ayrı bir anahtar gerekmez; ücretler aynı Google hesabına yansır.';
+
+    function aiGeminiHtml(s, cat) {
+        var models = arr(cat.gemini_tts_models).map(function (m) { return [m, AI_GM_MODEL_LABELS[m] || m]; });
+        var voices = arr(cat.gemini_voices).map(function (v) { return [v, v + (AI_GM_VOICE_NOTES[v] ? ' (' + AI_GM_VOICE_NOTES[v] + ')' : '')]; });
+        var keyNote = s.gemini_main_key_usable
+            ? 'Ana sağlayıcınız Google Gemini olduğu için kayıtlı Google anahtarı kullanılır; ayrı anahtar gerekmez.'
+            : 'Ana sağlayıcınız Google Gemini değil. Gemini sesi için buraya bir Google (Gemini API) anahtarı girin.';
+        return '<div class="wide form-grid" id="ai_gm_wrap"' + (s.tts_mode === 'gemini' ? '' : ' hidden') + '>' +
+            '<h3 class="wide">Google Gemini sesi</h3>' +
+            '<div class="field"><label for="ai_gm_model">Ses modeli</label><select id="ai_gm_model" name="gemini_tts_model" aria-describedby="ai_gm_model_h">' + selectOptions(models, s.gemini_tts_model) + '</select>' +
+            '<p class="field-help" id="ai_gm_model_h">Türkçeyi destekler; dil cevaptan otomatik algılanır.</p></div>' +
+            '<div class="field"><label for="ai_gm_voice">Ses</label><select id="ai_gm_voice" name="gemini_voice">' + selectOptions(voices, s.gemini_voice) + '</select></div>' +
+            '<div class="field"><label for="ai_gm_pace">Konuşma hızı</label><select id="ai_gm_pace" name="gemini_pace">' + selectOptions(AI_GM_PACES, s.gemini_pace) + '</select></div>' +
+            '<div class="field wide"><label for="ai_gm_style">Ses tarzı (isteğe bağlı)</label><textarea id="ai_gm_style" name="gemini_style" rows="2" maxlength="300" aria-describedby="ai_gm_style_h">' + escapeHtml(s.gemini_style || '') + '</textarea>' +
+            '<p class="field-help" id="ai_gm_style_h">Sesin nasıl konuşacağını tarif edin. Örnek: "Sakin, güven veren, bir ziraat mühendisi gibi konuş." Boşsa sıcak ve samimi bir sohbet tonu kullanılır.</p></div>' +
+            '<div class="field wide"><label for="ai_gm_key">Ayrı Google anahtarı (isteğe bağlı)</label><p>' + aiKeyStatus(s.gemini_api_key_set, s.gemini_api_key_masked, s.gemini_api_key_unreadable) + '</p>' +
+            '<input id="ai_gm_key" name="gemini_api_key" type="password" maxlength="400" value="" placeholder="Boş bırakılabilir" autocomplete="new-password" spellcheck="false" aria-describedby="ai_gm_key_h">' +
+            '<p class="field-help" id="ai_gm_key_h">' + escapeHtml(keyNote) + '</p>' +
+            (s.gemini_api_key_set ? '<label class="check-label" for="ai_gm_key_clear"><input type="checkbox" id="ai_gm_key_clear" name="clear_gemini_api_key"> <span>Kayıtlı Google anahtarını sil</span></label>' : '') + '</div>' +
+            '<div class="field"><label for="ai_gm_test_lang">Sesi dene</label><select id="ai_gm_test_lang">' + selectOptions(AI_MM_LANGS, 'tr') + '</select>' +
+            '<button type="button" class="btn btn-secondary" data-act="ai-voice-test" data-provider="gemini"><i class="fas fa-volume-high" aria-hidden="true"></i> Örnek cümleyi dinle</button>' +
+            '<p class="field-help">Önce Kaydet\'e basın; deneme kayıtlı ayarlarla kısa bir cümle seslendirir ve çok küçük bir ücret doğurur.</p>' +
+            '<p id="ai_gm_test_result" role="status"></p></div>' +
+            '</div>';
+    }
+
+    // ---------- Türkçe okunuş sözlüğü ----------
+    function aiLexRowsHtml(items) {
+        if (!items.length) return emptyRow(4, 'Sözlükte kayıt yok.');
+        return items.map(function (it) {
+            var id = escapeHtml(it.id);
+            return '<tr><th scope="row">' + escapeHtml(it.term) + (it.is_seed ? ' ' + badge('muted', 'başlangıç') : '') + '</th>' +
+                '<td><label class="sr-only" for="ai_lex_say_' + id + '">' + escapeHtml(it.term) + ' okunuşu</label>' +
+                '<input id="ai_lex_say_' + id + '" type="text" maxlength="160" value="' + escapeHtml(it.say) + '" data-change="ai-lex-say" data-id="' + id + '" autocomplete="off" spellcheck="false"></td>' +
+                '<td><label class="check-label" for="ai_lex_on_' + id + '"><input type="checkbox" id="ai_lex_on_' + id + '" data-change="ai-lex-on" data-id="' + id + '"' + (it.enabled ? ' checked' : '') + '> <span>Etkin</span></label></td>' +
+                '<td><button type="button" class="btn btn-danger btn-sm" data-act="ai-lex-del" data-id="' + id + '" aria-label="Sil: ' + escapeHtml(it.term) + '"><i class="fas fa-trash-can" aria-hidden="true"></i> Sil</button></td></tr>';
+        }).join('');
+    }
+
+    function aiLexHtml() {
+        var lex = state.aiLex || {};
+        var items = arr(lex.items);
+        var body = lex.error
+            ? '<p class="callout callout-warn" role="status">' + escapeHtml(lex.error) + '</p>'
+            : tableHtml('Türkçe okunuş sözlüğü', ['Yazılış', 'Okunuş', 'Durum', ''], aiLexRowsHtml(items));
+        return '<section class="section" id="ai_lex"><h2>Türkçe okunuş sözlüğü</h2>' +
+            '<p class="field-help">Asistan Türkçe cevabı seslendirmeden önce sayıları, aralıkları ve birimleri yazıya çevirir (960-1000 HP → "dokuz yüz altmış ile bin beygir gücü"). ' +
+            'Marka ve model adlarının nasıl okunacağını burada belirlersiniz. Kural hangi ses seçilirse seçilsin (tarayıcı, OpenAI, MiniMax, Gemini) uygulanır; değişiklikler yarım dakika içinde geçerli olur.</p>' +
+            '<form data-form="aiLexAdd" class="form-grid" novalidate>' +
+            '<div class="field"><label for="ai_lex_term">Yazılış</label><input id="ai_lex_term" name="term" type="text" maxlength="80" placeholder="Örn. DEUTZ-FAHR veya TD5.110" autocomplete="off" spellcheck="false" required></div>' +
+            '<div class="field"><label for="ai_lex_say">Okunuş</label><input id="ai_lex_say" name="say" type="text" maxlength="160" placeholder="Örn. Doyç Far" autocomplete="off" spellcheck="false" required></div>' +
+            '<div class="form-actions wide"><button type="submit" class="btn btn-primary"><i class="fas fa-plus" aria-hidden="true"></i> Sözlüğe ekle</button></div>' +
+            '</form>' +
+            body +
+            '<p class="field-help">Okunuşu değiştirip alandan çıkınca kaydedilir. Büyük/küçük harf fark etmez; yazılış yalnızca tam kelime olarak geçtiğinde değiştirilir.</p>' +
+            '<h3>Okunuşu dene (ücretsiz)</h3>' +
+            '<form data-form="aiLexPreview" class="form-grid" novalidate>' +
+            '<div class="field wide"><label for="ai_lex_text">Örnek metin</label><textarea id="ai_lex_text" name="text" rows="2" maxlength="1000">John Deere 6120M 2025\'te 960-1000 HP aralığında %18,6 pay aldı.</textarea></div>' +
+            '<div class="form-actions wide"><button type="submit" class="btn btn-secondary"><i class="fas fa-spell-check" aria-hidden="true"></i> Nasıl okunacağını göster</button></div>' +
+            '<p class="wide" id="ai_lex_preview" role="status"></p></form>' +
+            '<h3>Uygulama verisinden öneriler</h3>' +
+            '<p class="field-help">En çok satan modellerin adlarını ve otomatik okunuşlarını listeler. Yanlış okunanları yukarıdan sözlüğe ekleyin.</p>' +
+            '<button type="button" class="btn btn-secondary" data-act="ai-lex-suggest"><i class="fas fa-list" aria-hidden="true"></i> Model adlarını göster</button>' +
+            '<div id="ai_lex_suggest" role="status"></div>' +
+            '</section>';
+    }
+
+    async function aiLexLoad() {
+        try {
+            var r = await api('GET', API + '/ai-pronunciations');
+            state.aiLex = { items: arr(r && r.items) };
+        } catch (e) {
+            state.aiLex = { items: [], error: 'Okunuş sözlüğü yüklenemedi.' };
+        }
+    }
+    function aiLexRefresh() {
+        var el = document.getElementById('ai_lex');
+        if (el) el.outerHTML = aiLexHtml();
     }
 
     function aiProvider(key) {
@@ -1764,6 +1854,7 @@
         setTitle('Yapay Zekâ Araçları');
         setView(loadingHtml());
         var d = await api('GET', API + '/ai-settings');
+        await aiLexLoad();
         if (seq !== state.seq) return;
         state.ai = d;
         renderAiForm();
@@ -1792,6 +1883,7 @@
             '<section class="section"><h2>Durum</h2><p>' + status + '</p>' +
             '<p class="field-help">Kapalıyken veya anahtar yokken Sesli Asistan uygulamadaki mevcut veri asistanıyla cevap verir (web araması olmadan).</p></section>' +
             '<section class="section"><h2>Model ve anahtar</h2>' +
+            '<div class="callout callout-info" id="ai_google_note" role="note"' + (s.provider === 'gemini' ? '' : ' hidden') + '><i class="fas fa-key" aria-hidden="true"></i><p>' + escapeHtml(AI_GOOGLE_NOTE) + '</p></div>' +
             '<form data-form="aiSettings" class="form-grid" novalidate>' +
             '<div class="field wide field-check"><label class="check-label" for="ai_enabled"><input type="checkbox" id="ai_enabled" name="enabled"' + (s.enabled ? ' checked' : '') + '> <span>Yapay zekâ destekli sesli asistanı aç</span></label></div>' +
             '<div class="field"><label for="ai_provider">Sağlayıcı</label><select id="ai_provider" name="provider" data-change="ai-provider">' + selectOptions(providerOpts, s.provider) + '</select></div>' +
@@ -1815,6 +1907,7 @@
             (s.voice_api_key_set ? '<label class="check-label" for="ai_vkey_clear"><input type="checkbox" id="ai_vkey_clear" name="clear_voice_api_key"> <span>Kayıtlı ses anahtarını sil</span></label>' : '') + '</div>' +
             '<p class="wide callout callout-warn" id="ai_voice_warn" role="status"' + (voiceWarn ? '' : ' hidden') + '>' + escapeHtml(voiceWarn) + '</p>' +
             aiMinimaxHtml(s, cat) +
+            aiGeminiHtml(s, cat) +
             '<h3 class="wide">Kullanım ve üslup</h3>' +
             '<div class="field"><label for="ai_limit">Kullanıcı başına günlük soru sınırı</label><input id="ai_limit" name="daily_limit" type="number" min="0" max="10000" step="1" inputmode="numeric" value="' + escapeHtml(s.daily_limit) + '" aria-describedby="ai_limit_h">' +
             '<p class="field-help" id="ai_limit_h">0 sınırsız demektir. Planın aylık AI sorgu kotası ayrıca geçerlidir; yöneticiler bu sınırdan muaftır.</p></div>' +
@@ -1825,7 +1918,8 @@
             '<button type="submit" class="btn btn-primary">Kaydet</button></div>' +
             '<p class="field-help wide">Test, kayıtlı ayarlarla sağlayıcıya çok kısa bir istek gönderir ve küçük bir ücret doğurabilir.</p>' +
             '<p class="wide" id="ai_test_result" role="status"></p>' +
-            '</form></section>'
+            '</form></section>' +
+            aiLexHtml()
         );
     }
 
@@ -1837,11 +1931,15 @@
         if (wrap) wrap.hidden = !prov.needs_base_url;
         var model = document.getElementById('ai_model');
         if (model && arr(prov.models).length && arr(prov.models).indexOf(model.value) === -1) model.value = prov.models[0];
+        var gnote = document.getElementById('ai_google_note');
+        if (gnote) gnote.hidden = sel.value !== 'gemini';
     };
 
     CHANGES['ai-tts'] = function (sel) {
         var wrap = document.getElementById('ai_mm_wrap');
         if (wrap) wrap.hidden = sel.value !== 'minimax';
+        var gwrap = document.getElementById('ai_gm_wrap');
+        if (gwrap) gwrap.hidden = sel.value !== 'gemini';
         aiVoiceWarnRefresh();
     };
     CHANGES['ai-stt'] = function () { aiVoiceWarnRefresh(); };
@@ -1865,6 +1963,10 @@
             minimax_voice_tr: val('minimax_voice_tr'),
             minimax_voice_en: val('minimax_voice_en'),
             minimax_voice_zh: val('minimax_voice_zh'),
+            gemini_tts_model: val('gemini_tts_model'),
+            gemini_voice: val('gemini_voice'),
+            gemini_pace: val('gemini_pace'),
+            gemini_style: val('gemini_style'),
             daily_limit: limit,
             persona: val('persona')
         };
@@ -1883,6 +1985,14 @@
         var ownMmKey = !!mmkey || (saved.minimax_api_key_set && !body.clear_minimax_api_key);
         if (body.tts_mode === 'minimax' && !ownMmKey && !mainIsMinimax) {
             return toast('err', 'MiniMax sesi için ana sağlayıcı MiniMax olmalı veya ayrı bir MiniMax anahtarı girilmeli.');
+        }
+        var gmkey = val('gemini_api_key');
+        if (checked('clear_gemini_api_key')) body.clear_gemini_api_key = true;
+        else if (gmkey) body.gemini_api_key = gmkey;
+        var ownGmKey = !!gmkey || (saved.gemini_api_key_set && !body.clear_gemini_api_key);
+        var mainKeyKept = !!key || (saved.api_key_set && !body.clear_api_key);
+        if (body.tts_mode === 'gemini' && !ownGmKey && !(body.provider === 'gemini' && mainKeyKept)) {
+            return toast('err', 'Gemini sesi için ana sağlayıcı Google Gemini olmalı veya ayrı bir Google anahtarı girilmeli.');
         }
         var out = null;
         if (await action(async function () { out = await api('PUT', API + '/ai-settings', body); }, 'Yapay zekâ ayarları kaydedildi.')) {
@@ -1911,17 +2021,19 @@
 
     var aiVoiceAudio = null;
     ACTIONS['ai-voice-test'] = async function (btn) {
-        var out = document.getElementById('ai_mm_test_result');
-        var langSel = document.getElementById('ai_mm_test_lang');
+        var provider = btn.getAttribute('data-provider') === 'gemini' ? 'gemini' : 'minimax';
+        var pfx = provider === 'gemini' ? 'ai_gm_' : 'ai_mm_';
+        var out = document.getElementById(pfx + 'test_result');
+        var langSel = document.getElementById(pfx + 'test_lang');
         btn.disabled = true;
         if (out) out.textContent = 'Ses hazırlanıyor…';
         var ctrl = new AbortController();
-        var timer = setTimeout(function () { ctrl.abort(); }, 40000);
+        var timer = setTimeout(function () { ctrl.abort(); }, 70000);
         try {
             var res = await fetch(API + '/ai-settings/test-voice', {
                 method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal,
                 headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Web-Session': '1', 'Content-Type': 'application/json' },
-                body: JSON.stringify({ lang: langSel ? langSel.value : 'tr' })
+                body: JSON.stringify({ lang: langSel ? langSel.value : 'tr', provider: provider })
             });
             if (res.status === 401) return redirectToLogin();
             var type = res.headers.get('Content-Type') || '';
@@ -1944,6 +2056,95 @@
             clearTimeout(timer);
             btn.disabled = false;
         }
+    };
+
+    FORMS.aiLexAdd = async function (form) {
+        var term = String((form.querySelector('[name="term"]') || {}).value || '').trim();
+        var say = String((form.querySelector('[name="say"]') || {}).value || '').trim();
+        if (!term || !say) return toast('err', 'Yazılış ve okunuşu girin.');
+        if (await action(function () { return api('POST', API + '/ai-pronunciations', { term: term, say: say }); }, 'Sözlüğe eklendi.')) {
+            await aiLexLoad();
+            aiLexRefresh();
+            var t = document.getElementById('ai_lex_term');
+            if (t) t.focus();
+        }
+    };
+
+    FORMS.aiLexPreview = async function (form) {
+        var text = String((form.querySelector('[name="text"]') || {}).value || '').trim();
+        var out = document.getElementById('ai_lex_preview');
+        if (!text) return toast('err', 'Denenecek metni yazın.');
+        try {
+            var r = await api('POST', API + '/ai-pronunciations/preview', { text: text });
+            if (out) out.innerHTML = badge('ok', 'Okunuş') + ' ' + escapeHtml((r && r.speech) || '');
+        } catch (e) {
+            if (out && e && e.status !== 401) out.innerHTML = badge('danger', 'Gösterilemedi') + ' ' + escapeHtml(e.message || '');
+        }
+    };
+
+    function aiLexFind(id) {
+        var items = arr(state.aiLex && state.aiLex.items);
+        for (var i = 0; i < items.length; i++) if (String(items[i].id) === String(id)) return items[i];
+        return null;
+    }
+
+    CHANGES['ai-lex-say'] = async function (input) {
+        var id = input.getAttribute('data-id');
+        var it = aiLexFind(id);
+        var say = String(input.value || '').trim();
+        if (!it || say === it.say) return;
+        if (!say) { input.value = it.say; return toast('err', 'Okunuş boş olamaz.'); }
+        if (await action(function () { return api('PUT', API + '/ai-pronunciations/' + encodeURIComponent(id), { say: say }); }, 'Okunuş kaydedildi.')) it.say = say;
+        else input.value = it.say;
+    };
+
+    CHANGES['ai-lex-on'] = async function (box) {
+        var id = box.getAttribute('data-id');
+        var it = aiLexFind(id);
+        if (!it) return;
+        var on = !!box.checked;
+        if (await action(function () { return api('PUT', API + '/ai-pronunciations/' + encodeURIComponent(id), { enabled: on }); }, on ? 'Kural etkinleştirildi.' : 'Kural kapatıldı.')) it.enabled = on;
+        else box.checked = !on;
+    };
+
+    ACTIONS['ai-lex-del'] = async function (btn) {
+        var id = btn.getAttribute('data-id');
+        var it = aiLexFind(id);
+        var go = await confirmDialog('Sözlük kaydını sil', '"' + (it ? it.term : 'Bu kayıt') + '" okunuş sözlüğünden silinecek. Devam edilsin mi?', 'Sil', true);
+        if (!go) return;
+        if (await action(function () { return api('DELETE', API + '/ai-pronunciations/' + encodeURIComponent(id)); }, 'Kayıt silindi.')) {
+            await aiLexLoad();
+            aiLexRefresh();
+        }
+    };
+
+    ACTIONS['ai-lex-suggest'] = async function (btn) {
+        var out = document.getElementById('ai_lex_suggest');
+        btn.disabled = true;
+        if (out) out.textContent = 'Yükleniyor…';
+        try {
+            var r = await api('GET', API + '/ai-pronunciations/suggestions');
+            var items = arr(r && r.items);
+            if (out) {
+                out.innerHTML = items.length
+                    ? tableHtml('Model adı önerileri', ['Marka', 'Model', 'Otomatik okunuş', ''], items.map(function (x) {
+                        return '<tr><td>' + escapeHtml(x.brand) + '</td><th scope="row">' + escapeHtml(x.model) + '</th><td>' + escapeHtml(x.auto) + '</td>' +
+                            '<td><button type="button" class="btn btn-secondary btn-sm" data-act="ai-lex-pick" data-term="' + escapeHtml(x.model) + '" data-say="' + escapeHtml(x.auto) + '" aria-label="Düzenleyip ekle: ' + escapeHtml(x.model) + '">Düzenleyip ekle</button></td></tr>';
+                    }).join(''))
+                    : '<p>Sözlükte olmayan model adı bulunamadı.</p>';
+            }
+        } catch (e) {
+            if (out && e && e.status !== 401) out.innerHTML = badge('danger', 'Yüklenemedi') + ' ' + escapeHtml(e.message || '');
+        } finally {
+            btn.disabled = false;
+        }
+    };
+
+    ACTIONS['ai-lex-pick'] = function (btn) {
+        var t = document.getElementById('ai_lex_term');
+        var s2 = document.getElementById('ai_lex_say');
+        if (t) t.value = btn.getAttribute('data-term') || '';
+        if (s2) { s2.value = btn.getAttribute('data-say') || ''; s2.focus(); s2.select(); }
     };
 
     /* ---------- Başlat ---------- */

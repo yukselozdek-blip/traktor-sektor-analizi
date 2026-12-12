@@ -12383,9 +12383,10 @@ async function voiceSpeak(m) {
     let finished = false;
     try {
         if (voiceState.cfg?.tts === 'server' && m.answer_id) {
-            try { finished = await voiceSpeakServer(m.answer_id, gen); } catch (_) { finished = await voiceSpeakBrowser(m.text, gen); }
+            try { finished = await voiceSpeakServer(m.answer_id, gen); } catch (_) { finished = await voiceSpeakBrowser(m.speech || m.text, gen); }
         } else {
-            finished = await voiceSpeakBrowser(m.text, gen);
+            // Sunucunun düzelttiği okunuş metni (sayılar, birimler, marka/model adları) varsa o okunur; ekranda asıl cevap kalır.
+            finished = await voiceSpeakBrowser(m.speech || m.text, gen);
         }
     } finally {
         if (gen === voiceState.gen) {
@@ -12414,7 +12415,7 @@ async function voiceAsk(question) {
     try {
         const r = await API.request('POST', '/api/voice/ask', { text: q, lang: voiceLang() });
         if (r && r.answer) {
-            answer = { role: 'bot', text: r.answer, answer_id: r.answer_id, used: r.used, error: r.ok === false };
+            answer = { role: 'bot', text: r.answer, speech: typeof r.speech === 'string' ? r.speech : '', answer_id: r.answer_id, used: r.used, error: r.ok === false };
             voiceState.messages.push(answer);
         } else if (r) {
             voiceState.messages.push({ role: 'bot', text: r.error || 'Yanıt alınamadı.', error: true });
