@@ -228,6 +228,13 @@ async function importExcel(poolOrClient) {
                 `DELETE FROM sales_data WHERE data_source IS DISTINCT FROM 'TUIK_Aylik' OR (year * 100 + month) = ANY($1::int[])`, [excelPeriods]);
             await client.query(
                 `DELETE FROM tuik_veri WHERE import_id IS NULL OR (tescil_yil * 100 + tescil_ay) = ANY($1::int[])`, [excelPeriods]);
+            // Silinip Excel'den yeniden yazılan kayıtlar üzerindeki panel düzeltmeleri artık geri alınamaz
+            const corr = await client.query(`SELECT to_regclass('tuik_corrections') IS NOT NULL AS ok`);
+            if (corr.rows[0].ok) {
+                await client.query(
+                    `UPDATE tuik_corrections SET closed_at = NOW(), closed_reason = 'replaced'
+                     WHERE closed_at IS NULL AND ((year * 100 + month) = ANY($1::int[]) OR (old_values->>'import_id') IS NULL)`, [excelPeriods]);
+            }
         } else {
             await client.query('DELETE FROM sales_data');
             await client.query('DELETE FROM tuik_veri');

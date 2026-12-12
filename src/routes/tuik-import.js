@@ -11,6 +11,7 @@ const { logRouteError } = require('../lib/log-error');
 const { memoShared } = require('../lib/shared-memo');
 const TM = require('../lib/tuik-monthly');
 const TDB = require('../lib/tuik-monthly-db');
+const TC = require('../lib/tuik-corrections');
 
 const ID_RE = /^\d{1,9}$/;
 const SHA_RE = /^[a-f0-9]{64}$/;
@@ -36,6 +37,8 @@ function sendError(req, res, err, label) {
     if (err && err.expose && err.status) {
         const body = { error: err.message };
         if (err.summary) body.summary = err.summary;
+        if (typeof err.code === 'string') body.code = err.code;
+        if (Array.isArray(err.suggestions)) body.suggestions = err.suggestions;
         return res.status(err.status).json(body);
     }
     if (err && err.code === '55P03') return res.status(409).json({ error: 'Başka bir TÜİK içe aktarması sürüyor. Biraz sonra yeniden deneyin.' });
@@ -51,6 +54,11 @@ module.exports = function registerTuikImport(app, { pool, authMiddleware }) {
         rawParser(req, res, err => (err ? sendError(req, res, err, 'tuik upload body') : next()));
     }
     const ctx = req => ({ user: req.user, ip: req.ip });
+    const clearCaches = () => {
+        const cache = app.locals && app.locals.responseCache;
+        if (cache && typeof cache.clear === 'function') cache.clear();
+        if (typeof memoShared.clear === 'function') memoShared.clear();
+    };
 
     // Durum: veritabanındaki son ay, ay sayısı, son yüklemeler
     app.get('/api/admin/console/tuik/status', ...guard, async (req, res) => {
@@ -85,11 +93,10 @@ module.exports = function registerTuikImport(app, { pool, authMiddleware }) {
                 ...ctx(req),
                 expect: { sha256: sha, importedUnits, unmatchedCount },
                 allowUnmatched: req.query.allow_unmatched === '1',
-                onCommitted: () => {
-                    const cache = app.locals && app.locals.responseCache;
-                    if (cache && typeof cache.clear === 'function') cache.clear();
-                    if (typeof memoShared.clear === 'function') memoShared.clear();
-                }
+                mode: req.query.mode === 'replace' ? 'replace' : 'new',
+                reason: typeof req.query.reason === 'string' ? req.query.reason : '',
+                confirm: typeof req.query.confirm === 'string' ? req.query.confirm : '',
+                onCommitted: clearCaches
             });
             res.json({ result: out.result });
         } catch (err) { sendError(req, res, err, 'POST /api/admin/console/tuik/commit'); }
@@ -131,5 +138,52 @@ module.exports = function registerTuikImport(app, { pool, authMiddleware }) {
             if (!['brand', 'model'].includes(kind) || !ID_RE.test(id)) throw TM.userError('Geçersiz kural.', 400);
             res.json(await TDB.deleteRule(pool, kind, Number(id), ctx(req)));
         } catch (err) { sendError(req, res, err, 'DELETE /api/admin/console/tuik/rules/:kind/:id'); }
+    });
+    // ---------- Yüklenmiş ayların kayıtlarını düzeltme ----------
+
+    app.get('/api/admin/console/tuik/months', ...guard, async (req, res) => {
+        try {
+            res.json(await TC.months(pool));
+        } catch (err) { sendError(req, res, err, 'GET /api/admin/console/tuik/months'); }
+    });
+
+    app.get('/api/admin/console/tuik/rows', ...guard, async (req, res) => {
+        try {
+            const q = req.query;
+            const str = v => (typeof v === 'string' ? v.slice(0, 200) : '');
+            res.json(await TC.listRows(pool, { year: q.year, month: q.month, il: str(q.il), marka: str(q.marka), tip: str(q.tip), page: q.page }));
+        } catch (err) { sendError(req, res, err, 'GET /api/admin/console/tuik/rows'); }
+    });
+
+    app.get('/api/admin/console/tuik/corrections', ...guard, async (req, res) => {
+        try {
+            res.json(await TC.listCorrections(pool, { year: req.query.year, month: req.query.month }));
+        } catch (err) { sendError(req, res, err, 'GET /api/admin/console/tuik/corrections'); }
+    });
+
+    app.post('/api/admin/console/tuik/rows/:id/correct', ...guard, async (req, res) => {
+        try {
+            if (!ID_RE.test(req.params.id)) throw TM.userError('Geçersiz kayıt.', 400);
+            const b = req.body || {};
+            res.json({ result: await TC.correctRow(pool, { id: Number(req.params.id), expect: b.expect, changes: b.changes, reason: b.reason },
+                { ...ctx(req), onCommitted: clearCaches }) });
+        } catch (err) { sendError(req, res, err, 'POST /api/admin/console/tuik/rows/:id/correct'); }
+    });
+
+    app.post('/api/admin/console/tuik/rows/:id/delete', ...guard, async (req, res) => {
+        try {
+            if (!ID_RE.test(req.params.id)) throw TM.userError('Geçersiz kayıt.', 400);
+            const b = req.body || {};
+            res.json({ result: await TC.deleteRow(pool, { id: Number(req.params.id), expect: b.expect, reason: b.reason },
+                { ...ctx(req), onCommitted: clearCaches }) });
+        } catch (err) { sendError(req, res, err, 'POST /api/admin/console/tuik/rows/:id/delete'); }
+    });
+
+    app.post('/api/admin/console/tuik/corrections/:id/undo', ...guard, async (req, res) => {
+        try {
+            if (!ID_RE.test(req.params.id)) throw TM.userError('Geçersiz düzeltme.', 400);
+            res.json({ result: await TC.undoCorrection(pool, { id: Number(req.params.id), reason: (req.body || {}).reason },
+                { ...ctx(req), onCommitted: clearCaches }) });
+        } catch (err) { sendError(req, res, err, 'POST /api/admin/console/tuik/corrections/:id/undo'); }
     });
 };

@@ -387,3 +387,14 @@ dialog.dialog > .dialog-form > .dialog-intro + .form-error,
 #tuik_preview h4 { margin: 18px 0 6px; font-size: 15px; }
 #tuik_preview .form-actions { align-items: center; flex-wrap: wrap; margin-top: 16px; }
 #tuik_preview .form-actions .check-label { margin-right: auto; }
+
+/* TÜİK: sekme bağlantıları, engel uyarısı, ileri düzey bölüm */
+a.tab { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+a.tab[aria-current="page"] { color: var(--a-primary); border-bottom-color: var(--a-primary); }
+.callout-danger { background: #fef2f2; border: 1px solid #ef4444; color: #7f1d1d; }
+.callout-danger p + p { margin-top: 6px; }
+.callout-danger .form-actions { margin-top: 10px; }
+.tuik-advanced { margin-top: 16px; border: 1px solid var(--a-border-soft); border-radius: 8px; padding: 10px 14px; }
+.tuik-advanced summary { cursor: pointer; font-weight: 700; color: var(--a-danger); }
+.tuik-advanced p { margin: 10px 0; }
+.row-actions { white-space: nowrap; }
