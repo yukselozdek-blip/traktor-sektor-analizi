@@ -8,6 +8,7 @@ const {
     PUBLIC_EMAIL_DOMAINS, countSeatsUsed, addMemberWithSeatCheck, invalidateFeatureFlagCache
 } = require('../lib/org-entitlements');
 const { logAdminAudit } = require('../lib/admin-audit');
+const { isMailConfigured } = require('../lib/mailer');
 const { logRouteError } = require('../lib/log-error');
 
 const ID_RE = /^\d{1,9}$/;
@@ -348,7 +349,9 @@ module.exports = function registerAdminConsole(app, ctx) {
                 is_superuser: !!staff.is_superuser,
                 staff_role: staff.staff_role || null,
                 role_name: staff.role_name || null,
-                permissions: staff.permissions || []
+                permissions: staff.permissions || [],
+                // Doğrulama ve şifre sıfırlama e-postaları gidebilir mi (BREVO_API_KEY veya SMTP_HOST, ve MAIL_FROM).
+                mail_configured: isMailConfigured()
             });
         } catch (err) {
             sendError(req, res, err, 'GET /api/admin/console/me');
@@ -811,6 +814,33 @@ module.exports = function registerAdminConsole(app, ctx) {
             res.json({ ok: true, id: userId, is_active: isActive });
         } catch (err) {
             sendError(req, res, err, 'POST /api/admin/console/users/:id/status');
+        }
+    });
+
+    // E-postayı elle doğrulanmış işaretle: yalnızca üst yönetici (superuser). Doğrulama e-postası ulaşmadığında
+    // (ör. e-posta gönderimi yapılandırılmamışsa) kişinin giriş yapabilmesi için. Zaten doğrulanmışsa hiçbir şey değişmez.
+    app.post('/api/admin/console/users/:id/verify-email', authMiddleware, requirePermission('users.write'), requireSuperuser, async (req, res) => {
+        try {
+            const userId = idParam(req.params.id);
+            const result = await withTx(pool, async (c) => {
+                const u = await c.query('SELECT id, email, email_verified FROM users WHERE id = $1 FOR UPDATE', [userId]);
+                if (!u.rows.length) fail(404, 'Kullanıcı bulunamadı');
+                const t = u.rows[0];
+                if (t.email_verified === true) return { email: t.email, already: true };
+                await c.query(
+                    `UPDATE users SET email_verified = true, email_verify_token = NULL, email_verify_expires = NULL, updated_at = NOW()
+                      WHERE id = $1`,
+                    [userId]
+                );
+                return { email: t.email, already: false };
+            });
+            if (!result.already) {
+                invalidateUser(userId);
+                await logAdminAudit(pool, req, 'user.email.verify', 'user', String(userId), { email: result.email, method: 'manual' });
+            }
+            res.json({ ok: true, id: userId, email_verified: true, already_verified: result.already });
+        } catch (err) {
+            sendError(req, res, err, 'POST /api/admin/console/users/:id/verify-email');
         }
     });
 

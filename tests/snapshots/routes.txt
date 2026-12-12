@@ -182,6 +182,7 @@ POST "/api/admin/console/organizations/:id/link-domain-users" [authMiddleware>re
 GET "/api/admin/console/users" [authMiddleware>requirePermissionMiddleware><anonymous>]
 GET "/api/admin/console/users/:id" [authMiddleware>requirePermissionMiddleware><anonymous>]
 POST "/api/admin/console/users/:id/status" [authMiddleware>requirePermissionMiddleware><anonymous>]
+POST "/api/admin/console/users/:id/verify-email" [authMiddleware>requirePermissionMiddleware>requireSuperuser><anonymous>]
 POST "/api/admin/console/users/:id/subscription" [authMiddleware>requirePermissionMiddleware><anonymous>]
 GET "/api/admin/console/staff" [authMiddleware>requirePermissionMiddleware><anonymous>]
 POST "/api/admin/console/staff" [authMiddleware>requirePermissionMiddleware><anonymous>]

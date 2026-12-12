@@ -735,6 +735,12 @@
             '<td><code>' + escapeHtml(r.action) + '</code></td><td>' + escapeHtml(target || '—') + '</td></tr>';
     }
 
+    function mailOffCalloutHtml() {
+        return '<div class="callout callout-warn" role="note"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i>' +
+            '<p>E-posta gönderimi yapılandırılmamış: doğrulama ve şifre sıfırlama e-postaları gönderilmiyor. ' +
+            'Sunucuda BREVO_API_KEY (veya SMTP_HOST) ve MAIL_FROM tanımlanmalı.</p></div>';
+    }
+
     async function renderOverview(seq) {
         setTitle('Genel Bakış');
         setView(loadingHtml());
@@ -768,6 +774,7 @@
         var recent = arr(ov.recent_audit).map(auditRowHtml).join('');
 
         setView(
+            (isSuper() && state.me && state.me.mail_configured === false ? mailOffCalloutHtml() : '') +
             '<div class="kpi-grid">' + kpis + '</div>' +
             '<section class="section"><h2>30 gün içinde bitecek sözleşmeler</h2>' +
             tableHtml('30 gün içinde bitecek sözleşmeler', ['Kurum', 'Plan', 'Bitiş', 'Kalan süre', 'Koltuk', 'Durum'],
@@ -1304,6 +1311,12 @@
                 : '<button type="button" class="btn btn-secondary" data-act="user-status" data-next="1"' + (locked ? ' disabled' : '') + '><i class="fas fa-user-check" aria-hidden="true"></i> Aktifleştir</button>';
             actions += ' <button type="button" class="btn btn-primary" data-act="user-sub"><i class="fas fa-id-card" aria-hidden="true"></i> Elle abonelik tanımla</button>';
         }
+        // Yalnızca üst yönetici: doğrulama e-postası ulaşmayan kişinin e-postasını elle doğrulanmış işaretler.
+        var canVerify = isSuper() && canW && !u.email_verified;
+        if (canVerify) {
+            actions += ' <button type="button" class="btn btn-secondary" data-act="user-verify-email"><i class="fas fa-envelope-circle-check" aria-hidden="true"></i> E-postayı doğrulanmış işaretle</button>';
+        }
+        var mailOff = state.me && state.me.mail_configured === false;
 
         var subRows = subs.map(function (s) {
             return '<tr><td>' + escapeHtml(s.plan_name || s.plan_slug || '—') + '</td>' +
@@ -1334,6 +1347,7 @@
             fact('Son giriş', escapeHtml(fmtDateTime(u.last_login))) +
             '</dl>' +
             (locked ? '<p class="field-help">Süper yönetici ve kendi hesabınız pasifleştirilemez.</p>' : '') +
+            (!u.email_verified && mailOff ? mailOffCalloutHtml() : '') +
             (actions ? '<div class="status-actions">' + actions + '</div>' : '') +
             '</section>' +
             '<section class="section"><h2>Kurum</h2>' +
@@ -1359,6 +1373,18 @@
         if (!go) return;
         if (await action(function () { return api('POST', API + '/users/' + u.id + '/status', { is_active: next }); },
             next ? 'Kullanıcı aktifleştirildi.' : 'Kullanıcı pasifleştirildi.')) route();
+    };
+
+    ACTIONS['user-verify-email'] = async function () {
+        var u = state.userDetail;
+        if (!u || u.email_verified) return;
+        var go = await confirmDialog(
+            'E-postayı doğrulanmış işaretle',
+            u.email + ' adresinin bu kişiye ait olduğundan eminseniz devam edin. Kişi doğrulama e-postası beklemeden giriş yapabilir ve ekibe eklenebilir. İşlem denetim kaydına yazılır.',
+            'Doğrulanmış işaretle', false);
+        if (!go) return;
+        if (await action(function () { return api('POST', API + '/users/' + u.id + '/verify-email', {}); },
+            'E-posta doğrulanmış olarak işaretlendi.')) route();
     };
 
     ACTIONS['user-sub'] = async function () {
