@@ -56,9 +56,35 @@ LIVE_GUIDE.zh = LIVE_GUIDE.en;
 const GREETING_NOTE = '(Kullanıcı sesli görüşmeyi şimdi başlattı.)';
 const SILENCE_NOTE = '(Kullanıcı bir süredir sessiz.)';
 
+// Türkçe okunuş: yerli modelin ağzından marka adları ve model kodları İngilizce aksanla çıkmasın.
+// Harflerin Türkçe adları sabit; marka/model okunuşları yönetim panelindeki okunuş sözlüğünden gelir.
+const TR_LETTERS = 'A = a, B = be, C = ce, Ç = çe, D = de, E = e, F = fe, G = ge, H = he, I = ı, İ = i, J = je, K = ka, L = le, M = me, N = ne, O = o, Ö = ö, P = pe, R = re, S = se, Ş = şe, T = te, U = u, Ü = ü, V = ve, W = çift ve, X = iks, Y = ye, Z = ze';
+const MAX_GUIDE_ENTRIES = 200;
+function pronunciationGuide(lexicon) {
+    const lines = [
+        'Pronunciation (very important): always speak with a native Turkish accent and Turkish phonetics. Never switch to an English accent, not even for foreign brand names, model names, abbreviations or single letters.',
+        `Read the letters in model codes and abbreviations one by one with their Turkish letter names: ${TR_LETTERS}. Read numbers in Turkish. Examples: TD5 = "te de beş", T6.180 = "te altı yüz seksen", MF 240 = "me fe iki yüz kırk", 5050E = "beş bin elli e".`,
+        'Tool results may end with a "Sesli okunuş" line that tells you how to say names in that result; follow it exactly.'
+    ];
+    const list = (Array.isArray(lexicon) ? lexicon : [])
+        .filter(e => e && e.term && e.say)
+        .slice(0, MAX_GUIDE_ENTRIES)
+        .map(e => `${String(e.term).slice(0, 80)} = "${String(e.say).slice(0, 160)}"`);
+    if (list.length) lines.push(`Say these names exactly like the Turkish spelling in quotes (written form = how to say it): ${list.join('; ')}.`);
+    return lines.join('\n');
+}
+
+// Veri aracı sonucuna okunuş ipuçları eklenir; asıl metin (ve sorgulanabilir adlar) değişmez.
+function withSpeechHints(result, hints) {
+    if (!Array.isArray(hints) || !hints.length) return result;
+    return `${result}\n\nSesli okunuş: ${hints.map(([w, say]) => `${w} = "${say}"`).join('; ')}`;
+}
+
 // İstemcinin bağlantıda göndereceği ayar iletisi (camelCase, WebSocket biçimi).
-function buildLiveSetup({ model, lang, latest, persona, voice, webSearch, queryTool, resumeHandle }) {
-    const system = [buildSystemPrompt(lang, latest, persona)].concat(LIVE_GUIDE[lang] || LIVE_GUIDE.tr).join('\n\n');
+function buildLiveSetup({ model, lang, latest, persona, voice, webSearch, queryTool, resumeHandle, lexicon }) {
+    const parts = [buildSystemPrompt(lang, latest, persona)].concat(LIVE_GUIDE[lang] || LIVE_GUIDE.tr);
+    if ((lang || 'tr') === 'tr') parts.push(pronunciationGuide(lexicon));
+    const system = parts.join('\n\n');
     const tools = [{ functionDeclarations: [{ name: queryTool.name, description: queryTool.description, parameters: queryTool.parameters }] }];
     if (webSearch) tools.push({ googleSearch: {} });
     const setup = {
@@ -130,4 +156,4 @@ async function createLiveToken(key, model, fetchImpl = fetch, now = Date.now()) 
     throw e;
 }
 
-module.exports = { LIVE_WS_URL, GREETING_NOTE, SILENCE_NOTE, liveModels, liveAvailable, buildLiveSetup, createLiveToken, DEFAULT_LIVE_MODELS };
+module.exports = { LIVE_WS_URL, GREETING_NOTE, SILENCE_NOTE, pronunciationGuide, withSpeechHints, liveModels, liveAvailable, buildLiveSetup, createLiveToken, DEFAULT_LIVE_MODELS };

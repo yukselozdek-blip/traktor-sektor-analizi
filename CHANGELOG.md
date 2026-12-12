@@ -2,6 +2,11 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 12 Aralık 2026 — Canlı görüşmede büyük yazılar ve Türkçe okunuş
+- Görüşme ekranındaki durum yazıları kısaldı ve büyüdü (telefonda 26–38 piksel, beyaz, koyu gölgeli): "Dokunun ve konuşun", "Dinliyorum", "Düşünüyorum", "Bakıyorum", "Konuşuyorum", "Bağlanıyor…". Yeşil işaret "Mikrofon açık" oldu; uyarılar sarı ve daha büyük.
+- Canlı görüşmede marka adları ve model kodları Türkçe aksanla söylenir. Sistem talimatına Türkçe harf adları (A = a, B = be, C = ce, H = he…) ve örnekler (TD5 = "te de beş") eklendi; yönetim panelindeki okunuş sözlüğü (ör. NEW HOLLAND = "Nyu Holland") de talimata girer, sözlükteki değişiklik bir sonraki görüşmede geçerli olur.
+- Veri aracının sonucunda geçen sözlük terimleri ve model kodları için sona bir "Sesli okunuş" satırı eklenir (ör. `TD5.110 = "te de beş yüz on"`). Sonucun kendisi değişmez; adlarla yeniden sorgu yapılabilir.
+
 ### 12 Aralık 2026 — Canlı sesli görüşme (Gemini Live)
 - Küreye bir kez dokununca görüşme açılır ve kapatılana kadar açık kalır: mikrofon sürekli dinler, konuşma bitince cevap hemen sesli başlar (her soruda kayıt, yazıya çevirme, cevap ve seslendirme zincirini beklemek yok). Kullanıcı konuşmaya başlayınca asistan susar.
 - Kürenin altında açık durum yazısı (ör. "Sizi dinliyorum, konuşabilirsiniz", "Düşünüyorum…", "Verilere bakıyorum…", "Konuşuyorum, sözümü kesebilirsiniz"), yeşil "Mikrofon açık, görüşme sürüyor" işareti ve büyük kırmızı "Görüşmeyi bitir" düğmesi. Küreye yeniden dokunmak da görüşmeyi bitirir; bitince bağlantı, mikrofon ve ses tamamen kapanır. Ekran kilitlenince görüşme biter.

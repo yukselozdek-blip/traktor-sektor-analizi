@@ -39,6 +39,8 @@ describe('Canlı görüşme ayarı', () => {
         assert.deepEqual(s.inputAudioTranscription, {});
         assert.deepEqual(s.sessionResumption, {});
         assert.match(s.systemInstruction.parts[0].text, /guide them/);
+        assert.match(s.systemInstruction.parts[0].text, /native Turkish accent/);
+        assert.match(s.systemInstruction.parts[0].text, /H = he/);
         const r = live.buildLiveSetup({ model: 'm', lang: 'tr', voice: '', webSearch: false, queryTool: QUERY_TOOL, resumeHandle: 'abc' });
         assert.equal(r.sessionResumption.handle, 'abc');
         assert.equal(r.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Sulafat');
@@ -71,6 +73,41 @@ describe('Canlı görüşme ayarı', () => {
     });
 });
 
+describe('Canlı görüşmede Türkçe okunuş', () => {
+    const { speechHints, compileLexicon } = require('../src/lib/tr-speech');
+    const LEX = [{ term: 'NEW HOLLAND', say: 'Nyu Holland' }, { term: 'JOHN DEERE', say: 'Con Dir' }, { term: 'MF', say: 'Me Fe' }];
+
+    it('okunuş sözlüğü sistem talimatına girer; Türkçe dışı dillerde eklenmez', () => {
+        const tr = live.buildLiveSetup({ model: 'm', lang: 'tr', queryTool: QUERY_TOOL, lexicon: LEX }).systemInstruction.parts[0].text;
+        assert.match(tr, /NEW HOLLAND = "Nyu Holland"/);
+        assert.match(tr, /JOHN DEERE = "Con Dir"/);
+        assert.match(tr, /TD5 = "te de beş"/);
+        const en = live.buildLiveSetup({ model: 'm', lang: 'en', queryTool: QUERY_TOOL, lexicon: LEX }).systemInstruction.parts[0].text;
+        assert.doesNotMatch(en, /Nyu Holland/);
+        // Sözlük boş ya da bozuksa yalnız genel kural kalır
+        assert.match(live.pronunciationGuide(null), /Turkish letter names/);
+        assert.equal(live.pronunciationGuide(Array(500).fill({ term: 'X1', say: 'iks bir' })).split('X1 =').length - 1, 200);
+    });
+
+    it('veri sonucundaki marka ve model kodlarının okunuşu çıkarılır, metnin kendisi değişmez', () => {
+        const text = 'Geçen ay NEW HOLLAND TD5.110 245 adet, New Holland T6.180 ve MF 240 öne çıktı; 5050E de var. TÜİK 2025, 120 HP.';
+        const hints = speechHints(text, { compiled: compileLexicon(LEX) });
+        const map = Object.fromEntries(hints);
+        assert.equal(map['NEW HOLLAND'], 'Nyu Holland');
+        assert.equal(map['TD5.110'], 'te de beş yüz on');
+        assert.equal(map['T6.180'], 'te altı yüz seksen');
+        assert.equal(map['MF'], 'Me Fe');
+        assert.equal(map['5050E'], 'beş bin elli e');
+        assert.equal(hints.filter(([w]) => /new holland/i.test(w)).length, 1, 'tekrar eklenmez');
+        assert.ok(!hints.some(([w]) => /TÜİK|2025|120/.test(w)));
+        assert.deepEqual(speechHints(text, { lang: 'en', compiled: compileLexicon(LEX) }), []);
+        const out = live.withSpeechHints(text, hints);
+        assert.ok(out.startsWith(text));
+        assert.match(out, /Sesli okunuş: NEW HOLLAND = "Nyu Holland"/);
+        assert.equal(live.withSpeechHints('sade', []), 'sade');
+    });
+});
+
 describe('Canlı görüşme rotaları (sahte jeton, DB gerektirmez)', () => {
     const registerVoiceAssistant = require('../src/routes/voice-assistant');
     const routes = {};
@@ -86,9 +123,10 @@ describe('Canlı görüşme rotaları (sahte jeton, DB gerektirmez)', () => {
         pool: { query: async () => ({ rows: [] }) },
         authMiddleware: noop, requireFeature: () => noop, requireAiQuota: () => noop,
         recordAiUsage: async (uid, feature, model) => { usage.push({ uid, feature, model }); },
-        resolveAssistantQuestion: async (q, sid) => { asked.push({ q, sid }); return { ok: true, answer: 'Geçen ay 1.234 adet.' }; },
+        resolveAssistantQuestion: async (q, sid) => { asked.push({ q, sid }); return { ok: true, answer: q.includes('marka') ? 'NEW HOLLAND TD5.110 öne çıktı.' : 'Geçen ay 1.234 adet.' }; },
         getLatestSalesPeriod: async () => null, legacyEngineKeySet: false,
         aiSettingsStore: { getRuntime: async () => runtime, getAdminView: async () => ({}), validatePatch: () => ({ patch: {} }), save: async () => [] },
+        pronunciationStore: { compiled: async () => require('../src/lib/tr-speech').compileLexicon([{ term: 'NEW HOLLAND', say: 'Nyu Holland' }]) },
         createLiveToken: (key, model) => tokenImpl(key, model),
         env: {}
     });
@@ -164,6 +202,14 @@ describe('Canlı görüşme rotaları (sahte jeton, DB gerektirmez)', () => {
         assert.equal(r.statusCode, 200);
         assert.equal(r.body.result, 'Geçen ay 1.234 adet.');
         assert.deepEqual(asked[asked.length - 1], { q: 'Geçen ay kaç traktör satıldı?', sid: 'voice:9' });
+        // Marka ve model adı geçen sonuca okunuş satırı eklenir; adların kendisi kalır
+        const named = await call('POST /api/voice/live/tool', { user: { id: 9 }, body: { name: 'query_app_data', args: { question: 'En çok satan marka' }, lang: 'tr' } });
+        assert.match(named.body.result, /^NEW HOLLAND TD5\.110 öne çıktı\./);
+        assert.match(named.body.result, /Sesli okunuş: NEW HOLLAND = "Nyu Holland"; TD5\.110 = "te de beş yüz on"/);
+        const enRes = await call('POST /api/voice/live/tool', { user: { id: 9 }, body: { name: 'query_app_data', args: { question: 'En çok satan marka' }, lang: 'en' } });
+        assert.doesNotMatch(enRes.body.result, /Sesli okunuş/);
+        const sess = await call('POST /api/voice/live/session', { user: { id: 9 }, body: { lang: 'tr' } });
+        assert.match(sess.body.setup.systemInstruction.parts[0].text, /NEW HOLLAND = "Nyu Holland"/);
         const bad = await call('POST /api/voice/live/tool', { user: { id: 9 }, body: { name: 'rm_rf', args: {} } });
         assert.equal(bad.statusCode, 400);
     });
@@ -236,12 +282,19 @@ describe('Canlı görüşme sayfası', () => {
         const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
         assert.match(server, /connectSrc:[^\n]*wss:\/\/generativelanguage\.googleapis\.com/);
     });
-    it('görüşme ekranında büyük "Görüşmeyi bitir" düğmesi ve açık durum yazıları var', () => {
+    it('görüşme ekranında büyük "Görüşmeyi bitir" düğmesi ve kısa, büyük durum yazıları var', () => {
         const app = read('app_v3.js');
         assert.match(app, /voice-call__hangup[^\n]*Görüşmeyi bitir/);
-        assert.match(app, /Sizi dinliyorum, konuşabilirsiniz/);
-        assert.match(app, /Konuşuyorum, sözümü kesebilirsiniz/);
-        assert.match(app, /Mikrofon açık, görüşme sürüyor/);
+        const block = app.slice(app.indexOf('const VOICE_LIVE_TEXT'), app.indexOf('function voiceLiveUi'));
+        const texts = Array.from(block.matchAll(/\['\w+', '([^']+)'\]/g)).map(m => m[1]);
+        assert.ok(texts.includes('Dinliyorum') && texts.includes('Düşünüyorum') && texts.includes('Konuşuyorum'));
+        for (const t of texts) assert.ok(t.length <= 14, `durum yazısı kısa olmalı: ${t}`);
+        assert.match(app, /idle: 'Dokunun ve konuşun'/);
+        assert.match(app, />Mikrofon açık</);
+        // Telefonda okunacak büyüklük: en az 26 piksel
+        const css = read('style.css');
+        const rule = css.slice(css.lastIndexOf('.is-call .voice-call__status {'));
+        assert.match(rule, /font-size: clamp\(2[6-9]px|font-size: clamp\([3-9]\dpx/);
     });
 });
 
