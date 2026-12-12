@@ -110,6 +110,16 @@ describe('MiniMax seslendirme ayarları', () => {
         assert.equal(view.minimax_main_key_usable, true);
     });
 
+    it('OpenAI ses anahtarı ana anahtarla aynıysa ve sağlayıcı OpenAI değilse yönetim görünümü uyarır', async () => {
+        const same = await storeWith({ ...base, provider: 'openai_compatible', base_url: 'https://api.minimax.io/v1', api_key_enc: encrypt(FAKE), voice_api_key_enc: encrypt(FAKE), stt_mode: 'openai', tts_mode: 'minimax' }).getAdminView();
+        assert.equal(same.voice_key_same_as_main, true);
+        assert.ok(!JSON.stringify(same).includes(FAKE));
+        const differ = await storeWith({ ...base, provider: 'openai_compatible', base_url: 'https://api.minimax.io/v1', api_key_enc: encrypt(FAKE), voice_api_key_enc: encrypt(OWN), stt_mode: 'openai' }).getAdminView();
+        assert.equal(differ.voice_key_same_as_main, false);
+        const openaiMain = await storeWith({ ...base, provider: 'openai', api_key_enc: encrypt(FAKE), voice_api_key_enc: encrypt(FAKE), stt_mode: 'openai' }).getAdminView();
+        assert.equal(openaiMain.voice_key_same_as_main, false);
+    });
+
     it('validatePatch MiniMax alanlarını doğrular', () => {
         const store = createAiSettingsStore({ query: async () => ({ rows: [] }) });
         assert.ok(store.validatePatch({ tts_mode: 'minimax' }).patch);

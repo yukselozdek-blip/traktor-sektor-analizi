@@ -181,6 +181,10 @@ function createAiSettingsStore(pool) {
         const keyBroken = !!(row.api_key_enc && !decrypt(row.api_key_enc));
         const voiceBroken = !!(row.voice_api_key_enc && !decrypt(row.voice_api_key_enc));
         const mmBroken = !!(row.minimax_api_key_enc && !decrypt(row.minimax_api_key_enc));
+        // Ayrı OpenAI ses anahtarı ana anahtarın aynısıysa ve ana sağlayıcı OpenAI değilse, OpenAI ses seçenekleri çalışmaz.
+        const voicePlain = row.voice_api_key_enc && !voiceBroken ? decrypt(row.voice_api_key_enc) : null;
+        const mainPlain = row.api_key_enc && !keyBroken ? decrypt(row.api_key_enc) : null;
+        const voiceSameAsMain = !!(voicePlain && mainPlain && voicePlain === mainPlain && row.provider !== 'openai');
         return {
             enabled: !!row.enabled,
             provider: row.provider || 'openai',
@@ -192,6 +196,7 @@ function createAiSettingsStore(pool) {
             voice_api_key_set: !!row.voice_api_key_enc && !voiceBroken,
             voice_api_key_masked: row.voice_api_key_enc && !voiceBroken ? '••••' + (row.voice_api_key_last4 || '') : '',
             voice_api_key_unreadable: voiceBroken,
+            voice_key_same_as_main: voiceSameAsMain,
             web_search: row.web_search !== false,
             stt_mode: row.stt_mode || 'browser',
             tts_mode: row.tts_mode || 'browser',

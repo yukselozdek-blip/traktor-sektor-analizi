@@ -14381,3 +14381,47 @@ body.is-brand-banner .be-kpi-grid {
     .voice-mic { width: 64px; height: 64px; font-size: 22px; }
     .voice-controls { padding: 12px 14px 8px; }
 }
+
+/* ===== Üst çubuktaki mikrofon ve küçük sesli sohbet paneli ===== */
+.voice-dock-btn[data-phase="listening"] { background: var(--danger); color: #fff; border-color: var(--danger); animation: voicePulse 1.4s infinite ease-out; }
+.voice-dock-btn[data-phase="speaking"] { background: var(--info); color: #fff; border-color: var(--info); }
+.voice-dock-btn[aria-expanded="true"]:not([data-phase="listening"]):not([data-phase="speaking"]) { color: var(--brand-primary); border-color: var(--brand-primary); }
+.voice-dock-btn:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+.voice-dock {
+    position: fixed; top: 72px; right: 20px; z-index: 1300;
+    width: min(400px, calc(100vw - 24px)); height: min(600px, calc(100vh - 96px));
+    display: flex; flex-direction: column; overflow: hidden;
+    background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 16px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+}
+.voice-dock[hidden] { display: none; }
+.voice-dock__head {
+    display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+    border-bottom: 1px solid var(--border-color); color: var(--brand-primary);
+}
+.voice-dock__title { flex: 1; min-width: 0; }
+.voice-dock__title h2 { margin: 0; font-size: 15px; color: var(--text-primary); }
+.voice-dock__title p { margin: 2px 0 0; font-size: 12px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voice-dock__icon {
+    width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border-color);
+    background: transparent; color: var(--text-secondary); cursor: pointer;
+}
+.voice-dock__icon:hover { color: var(--text-primary); background: var(--bg-card-hover); }
+.voice-dock__icon:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+.voice-dock__stream { padding: 14px; min-height: 0; }
+.voice-dock__stream .chatbot-empty { padding: 12px; }
+.voice-dock__stream .chatbot-empty h3 { font-size: 15px; }
+.voice-dock__stream .chatbot-empty p { font-size: 13px; }
+.voice-dock__controls { padding: 12px 14px 8px; }
+.voice-dock .voice-mic { width: 58px; height: 58px; font-size: 21px; }
+.voice-dock[data-phase="listening"] .voice-mic { background: var(--danger); animation: voicePulse 1.4s infinite ease-out; }
+.voice-dock[data-phase="speaking"] .voice-mic { background: var(--info); }
+.voice-dock[data-phase="speaking"] .voice-mic i::before { content: "\f04d"; }
+.voice-dock[data-phase="thinking"] .voice-mic i::before { content: "\f110"; }
+.voice-dock__form { padding: 10px 12px; }
+@media (prefers-reduced-motion: reduce) {
+    .voice-dock-btn[data-phase="listening"], .voice-dock[data-phase="listening"] .voice-mic { animation: none; }
+}
+@media (max-width: 768px) {
+    .voice-dock { top: auto; bottom: 0; right: 0; left: 0; width: 100%; height: min(78vh, 600px); border-radius: 16px 16px 0 0; }
+}
