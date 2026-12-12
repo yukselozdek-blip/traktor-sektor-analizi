@@ -7,6 +7,7 @@
     <link href="/vendor/fonts/fonts.css" rel="stylesheet">
     <link rel="stylesheet" href="/vendor/fontawesome/css/all.min.css">
     <script src="/inline-actions.js?v=1.0"></script>
+    <script src="/i18n.js?v=1.0"></script>
     <script src="/vendor/chart.umd.min.js"></script>
     <script src="/vendor/chartjs-plugin-datalabels.min.js"></script>
     <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
@@ -171,6 +172,7 @@
                 <span id="modelYearNote" class="model-year-note"></span>
             </div>
             <div class="top-bar-actions">
+                <span data-i18n-switcher data-i18n-select-class="year-select"></span>
                 <select id="yearFilter" class="year-select" data-on-change="onYearChange()">
                     <option value="2025" selected>2025</option>
                     <option value="2024">2024</option>
