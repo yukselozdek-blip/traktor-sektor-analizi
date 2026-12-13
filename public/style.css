@@ -14859,6 +14859,53 @@ body.is-voice-call { overflow: hidden; }
 .voice-visual .vv-prov-label { font-size: 16px; font-weight: 700; fill: #f8fafc; text-anchor: middle; paint-order: stroke; stroke: #0f172a; stroke-width: 3px; pointer-events: none; }
 .voice-visual .vv-source { max-width: 920px; margin: 14px auto 0; font-size: 12px; color: rgba(226, 232, 240, .45); }
 
+/* Gönder: üst çubukta düğme, altında açılan panel (e-postama, başka adrese, WhatsApp, diğer uygulamalar) */
+.voice-visual .vv-send {
+    flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px;
+    border: 1px solid rgba(96, 165, 250, .45); border-radius: 999px; background: rgba(96, 165, 250, .18);
+    color: #f8fafc; font-size: 16px; font-weight: 600; cursor: pointer;
+}
+.voice-visual .vv-send[aria-expanded="true"] { background: #60a5fa; color: #0b1220; border-color: #60a5fa; }
+.voice-visual .vv-send:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+.voice-visual .vv-share {
+    flex: none; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px;
+    border-bottom: 1px solid rgba(148, 163, 184, .16); background: rgba(15, 23, 42, .96);
+    max-height: 70vh; overflow-y: auto;
+}
+.voice-visual .vv-share[hidden] { display: none; }
+.voice-visual .vv-share-title { margin: 0; font-size: 17px; font-weight: 700; color: #f8fafc; }
+.voice-visual .vv-share-btn {
+    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 0 18px;
+    border: 1px solid rgba(148, 163, 184, .28); border-radius: 14px; background: rgba(148, 163, 184, .12);
+    color: #f8fafc; font-size: 17px; font-weight: 600; text-decoration: none; cursor: pointer; box-sizing: border-box;
+}
+.voice-visual .vv-share-btn i { width: 22px; text-align: center; font-size: 20px; }
+.voice-visual .vv-share-btn small { margin-left: auto; font-size: 13px; font-weight: 500; color: rgba(226, 232, 240, .6); }
+.voice-visual .vv-share-btn:disabled, .voice-visual .vv-share-btn[aria-disabled="true"] { opacity: .45; cursor: default; }
+.voice-visual .vv-share-btn:focus-visible, .voice-visual .vv-share-input:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+.voice-visual .vv-share-btn.is-wa { background: #16a34a; border-color: #16a34a; color: #ffffff; }
+.voice-visual .vv-share-btn.is-wa.is-pulse { animation: vvPulse 1.4s ease-in-out 3; }
+@keyframes vvPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, .6); } 50% { box-shadow: 0 0 0 10px rgba(34, 197, 94, 0); } }
+.voice-visual .vv-share-btn.is-ghost { background: transparent; }
+.voice-visual .vv-share-btn.is-small { width: auto; min-height: 48px; flex: none; }
+.voice-visual .vv-share-form { margin: 0; }
+.voice-visual .vv-share-label { display: block; margin: 2px 0 6px; font-size: 14px; color: rgba(226, 232, 240, .7); }
+.voice-visual .vv-share-row { display: flex; gap: 8px; }
+.voice-visual .vv-share-input {
+    flex: 1 1 auto; min-width: 0; min-height: 48px; padding: 0 14px; border: 1px solid rgba(148, 163, 184, .35);
+    border-radius: 12px; background: rgba(2, 6, 23, .6); color: #f8fafc; font-size: 17px;
+}
+.voice-visual .vv-share-input:disabled { opacity: .5; }
+.voice-visual .vv-share-status { margin: 0; min-height: 1.3em; font-size: 15px; color: rgba(226, 232, 240, .8); }
+.voice-visual .vv-share-status[data-tone="ok"] { color: #86efac; }
+.voice-visual .vv-share-status[data-tone="error"] { color: #fca5a5; }
+.voice-visual .vv-share-status[data-tone="warn"] { color: #fde68a; }
+@media (max-width: 420px) {
+    .voice-visual .vv-send span, .voice-visual .vv-close span { display: none; }
+    .voice-visual .vv-send, .voice-visual .vv-close { padding: 0 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .voice-visual .vv-share-btn.is-wa.is-pulse { animation: none; } }
+
 @media (min-width: 900px) {
     .voice-visual .vv-bar { padding: 10px 24px; }
     .voice-visual .vv-bar::before { display: none; }

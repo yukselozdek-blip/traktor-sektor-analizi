@@ -2,6 +2,14 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 13 Aralık 2026 — Sesli sohbetteki görseli e-posta ve WhatsApp ile gönderme
+- Ekrandaki tablo, grafik, harita ya da büyük rakamın sağ üstünde "Gönder" düğmesi: kendi e-postama, başka bir adrese (adres ekrana yazılır) ya da WhatsApp ile. Asistana sesle de söylenebilir ("bunu bana mail at", "WhatsApp'tan gönder"): yeni `send_visual` aracı tarayıcıda çalışır, gönderme panelini açar. Adres ve telefon numarası sesle alınmaz.
+- Tarayıcı görselin resmini (PNG, gerekirse JPEG) kendisi çizer; sunucu yalnızca kendi ürettiği ve kullanıcıya imzaladığı görsel tarifini kabul eder (`JWT_SECRET`'tan türeyen HMAC), sahte rakamlı görsel gönderilemez.
+- Paylaşım 30 gün açık kalan, tahmin edilemez bir bağlantıyla saklanır (migration 021: `visual_shares`, `visual_share_sends`): `/paylasim/:token` sayfası arama motorlarına kapalı, oturum istemez; resim `/paylasim/:token/gorsel`.
+- E-posta mevcut posta altyapısıyla (Brevo API ya da SMTP) gider: resim ek olarak, altında tablo ve "Çevrimiçi görüntüle" bağlantısı. Başka adrese giden postada yanıt adresi gönderenin adresidir. Mailer'a ek dosya ve `replyTo` desteği eklendi. Posta ayarlı değilse kullanıcıya "e-posta gönderimi henüz ayarlı değil" denir (503 `MAIL_NOT_CONFIGURED`).
+- WhatsApp: kaldırılan WhatsApp Business entegrasyonu geri getirilmedi; WhatsApp numarasız bir paylaşım bağlantısıyla (`wa.me/?text=`) açılır, kişi alıcıyı WhatsApp'ta kendisi seçer. Telefonda tarayıcı destekliyorsa resim dosyası doğrudan paylaşılır.
+- Sınırlar: dakikada 10 paylaşım ve 5 e-posta, günde 100 paylaşım ve 20 e-posta (kullanıcı başına). Yalnızca `voice_assistant` (Enterprise) özelliği olanlar kullanabilir.
+
 ### 12 Aralık 2026 — WhatsApp kaldırıldı, paketler ABD dolarıyla yeniden kuruldu, tanıtım sayfası yenilendi
 - WhatsApp kanalı uygulamadan kaldırıldı: `/api/public/whatsapp/webhook`, n8n sorgu ucu `/api/public/assistant/sales-query`, `/api/billing/whatsapp*`, `/api/admin/whatsapp-phones*`, ayarlardaki numara onay kartı, yönetim panosundaki WhatsApp sayacı, n8n servisindeki WhatsApp iş akışlarının otomatik içe aktarılması ve `whatsapp_query` özellik bayrağı (migration 020). `whatsapp_phones` tablosu veri kaybı olmasın diye silinmedi; uygulama artık okumaz.
 - Paketler (fiyatlar USD, yıllık = 10 ay): Starter $29 / $290 (yüzeysel: genel pano, harita, marka ve HP özeti, model kataloğu, son 12 ay, 1 kullanıcı); Growth $149 / $1.490 (il, HP detay, satış, rakip, karşılaştırmalar, medya, iklim, sınırsız dışa aktarma, son 36 ay, yazılı yapay zekâ ayda 100 soru, 5 kullanıcı); Enterprise $499 / $4.990 (sesli sohbet, sınırsız yazılı yapay zekâ, sınırsız rakip, tüm geçmiş, API, 25 kullanıcı). Plan satırları açılışta `seed-data.js`'ten güncellenir.

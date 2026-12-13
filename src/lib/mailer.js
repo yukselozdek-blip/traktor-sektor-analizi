@@ -22,7 +22,8 @@ function parseFrom(from) {
     return m ? { name: m[1].trim() || undefined, email: m[2].trim() } : { email: String(from || '').trim() };
 }
 
-async function sendViaBrevoApi({ to, subject, text, html }) {
+// attachments: [{ filename, content: Buffer, contentType }] ; replyTo: yanıtın gideceği adres (isteğe bağlı).
+async function sendViaBrevoApi({ to, subject, text, html, attachments, replyTo }) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15000);
     try {
@@ -34,7 +35,11 @@ async function sendViaBrevoApi({ to, subject, text, html }) {
                 to: [{ email: to }],
                 subject,
                 textContent: text || undefined,
-                htmlContent: html || (text ? `<pre>${String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>` : undefined)
+                htmlContent: html || (text ? `<pre>${String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>` : undefined),
+                replyTo: replyTo ? { email: replyTo } : undefined,
+                attachment: Array.isArray(attachments) && attachments.length
+                    ? attachments.map(a => ({ name: a.filename, content: Buffer.from(a.content).toString('base64') }))
+                    : undefined
             }),
             signal: ctrl.signal
         });
@@ -68,12 +73,13 @@ function getTransporter() {
     return transporter;
 }
 
-async function sendMail({ to, subject, text, html } = {}) {
+async function sendMail({ to, subject, text, html, attachments, replyTo } = {}) {
     try {
         if (!to || !subject) return { sent: false, error: 'invalid_message' };
         const outbox = outboxFile();
         if (outbox) {
-            fs.appendFileSync(outbox, JSON.stringify({ to, subject, text, html, at: new Date().toISOString() }) + '\n');
+            const files = Array.isArray(attachments) ? attachments.map(a => ({ filename: a.filename, contentType: a.contentType, bytes: a.content ? a.content.length : 0 })) : undefined;
+            fs.appendFileSync(outbox, JSON.stringify({ to, subject, text, html, replyTo, attachments: files, at: new Date().toISOString() }) + '\n');
             return { sent: true, outbox: true };
         }
         if (!isMailConfigured()) {
@@ -84,11 +90,14 @@ async function sendMail({ to, subject, text, html } = {}) {
             return { sent: false, error: 'not_configured' };
         }
         if (hasBrevoApi()) {
-            await sendViaBrevoApi({ to, subject, text, html });
+            await sendViaBrevoApi({ to, subject, text, html, attachments, replyTo });
             console.log('[mailer] e-posta Brevo API\'ye teslim edildi');
             return { sent: true };
         }
-        await getTransporter().sendMail({ from: process.env.MAIL_FROM, to, subject, text, html });
+        await getTransporter().sendMail({
+            from: process.env.MAIL_FROM, to, subject, text, html, replyTo: replyTo || undefined,
+            attachments: Array.isArray(attachments) && attachments.length ? attachments.map(a => ({ filename: a.filename, content: a.content, contentType: a.contentType })) : undefined
+        });
         console.log('[mailer] e-posta SMTP ile teslim edildi');
         return { sent: true };
     } catch (err) {
@@ -98,4 +107,9 @@ async function sendMail({ to, subject, text, html } = {}) {
     }
 }
 
-module.exports = { isMailConfigured, sendMail };
+// Gönderim yapılabilir mi: gerçek yapılandırma ya da (yalnız test/geliştirme) dosyaya yazma kancası.
+function isMailReady() {
+    return isMailConfigured() || !!outboxFile();
+}
+
+module.exports = { isMailConfigured, isMailReady, sendMail };

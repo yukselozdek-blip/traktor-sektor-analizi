@@ -12296,8 +12296,8 @@ const voiceState = {
     call: false, autoListen: false, wakeLock: null, replayPending: null,
     // Canlı görüşme (Gemini Live): açık oturum; açılamazsa bu sayfa ziyaretinde eski yönteme dönülür
     live: null, liveFailed: false,
-    // Görüşmede tam ekran görsel (public/voice-visual.js): görüşme ekranına bağlı ekran
-    visual: null
+    // Görüşmede tam ekran görsel (public/voice-visual.js): görüşme ekranına bağlı ekran; son gösterilen tarif (gönderme için)
+    visual: null, visualSpec: null
 };
 function voiceEl(name) { return document.getElementById(voiceState.ui + name); }
 // Etkin görünüm ekranda mı? (Panel kapatıldıysa gelen cevap sesli okunmaz, mikrofon yeniden açılmaz.)
@@ -13025,7 +13025,8 @@ function voiceVisual() {
     if (v && v.element.isConnected && host.contains(v.element)) return v;
     if (v) { try { v.destroy(); } catch (_) { /* yok say */ } }
     voiceState.visual = window.VoiceVisual.createCard(host, {
-        onChange: open => { const r = voiceEl('Root'); if (r) r.toggleAttribute('data-visual', !!open); }
+        onChange: open => { const r = voiceEl('Root'); if (r) r.toggleAttribute('data-visual', !!open); },
+        onShare: voiceShareHandler
     });
     voiceVisualStatus();
     return voiceState.visual;
@@ -13036,12 +13037,76 @@ function voiceVisualShow(spec, from) {
     try {
         const v = voiceVisual();
         const ok = !!(v && v.show(spec));
+        if (ok) voiceState.visualSpec = spec; // "bunu gönder" denince (kapandıysa da) son görsel
         voiceVisualLog(ok ? 'açıldı' : 'açılamadı (tarif geçersiz)', { from, kind: spec.kind, template: spec.template, rows: Array.isArray(spec.items) ? spec.items.length : 0 });
         return ok;
     } catch (err) {
         voiceVisualLog('çizim hatası', err && err.message);
         return false;
     }
+}
+// ---- Görseli gönderme (e-posta, WhatsApp) ----
+// Kart "Gönder" panelini açınca görseli resme çizer; burada sunucuda paylaşım hazırlanır (POST /api/visual-share).
+// E-posta sunucudan gider. WhatsApp'ta otomatik mesaj yok: wa.me bağlantısı açılır, kişi alıcıyı WhatsApp'ta seçer.
+function voiceShareHandler(action, data) {
+    if (action === 'prepare') return voiceSharePrepare(data || {});
+    if (action === 'email') return voiceShareEmail(data && data.token, data && data.to);
+    return Promise.resolve(null);
+}
+async function voiceSharePrepare(data) {
+    const spec = voiceState.visualSpec;
+    if (!spec || !spec.sig) return { error: 'Bu görsel gönderilemiyor. Rakamları yeniden sorun.' };
+    try {
+        const r = await API.request('POST', '/api/visual-share', { spec, image: data.image || '' }, { timeoutMs: 30000 });
+        if (!r || !r.token) return { error: 'Gönderim hazırlanamadı.' };
+        const url = r.url || `${window.location.origin}${r.path}`;
+        let file = null;
+        try { if (data.blob && typeof File === 'function') file = new File([data.blob], 'traktor-sektor-analizi.png', { type: 'image/png' }); } catch (_) { file = null; }
+        return {
+            token: r.token, url, title: spec.title || '',
+            waUrl: `https://wa.me/?text=${encodeURIComponent(`${r.share_text || spec.title || ''}\n${url}`)}`,
+            me: r.me || '', mailReady: !!r.mail_ready, file
+        };
+    } catch (err) {
+        return { error: (err && err.message) || 'Gönderim hazırlanamadı.' };
+    }
+}
+async function voiceShareEmail(token, to) {
+    try {
+        const r = await API.request('POST', `/api/visual-share/${encodeURIComponent(token || '')}/email`, to ? { to } : {}, { timeoutMs: 30000 });
+        if (!r || !r.sent) return { ok: false, text: 'E-posta gönderilemedi.' };
+        return { ok: true, self: !!r.self, text: r.self ? `E-postanıza gönderildi (${r.to}).` : `${r.to} adresine gönderildi.` };
+    } catch (err) {
+        if (err && err.code === 'MAIL_NOT_CONFIGURED') return { ok: false, code: err.code, text: 'E-posta gönderimi henüz açık değil. WhatsApp ile gönderebilirsiniz.' };
+        return { ok: false, text: (err && err.message) || 'E-posta gönderilemedi.' };
+    }
+}
+// Asistanın send_visual aracı: modelin kişiye söyleyeceği kısa bilgiyi döner.
+async function voiceSendVisualTool(args) {
+    const channel = args && args.channel === 'whatsapp' ? 'whatsapp' : 'email';
+    const other = !!(args && args.recipient === 'other');
+    let v = voiceState.visual;
+    if (!v || !v.open) {
+        if (!voiceState.visualSpec || !voiceVisualShow(voiceState.visualSpec, 'send_visual')) {
+            return 'Ekranda gönderilecek bir görsel yok. Önce rakamları ekranda göster (query_sales), sonra yeniden gönder.';
+        }
+        v = voiceState.visual;
+    }
+    const failed = st => `Gönderim hazırlanamadı${st && st.error ? ` (${st.error})` : ''}. Kişiye bunu kısaca söyle.`;
+    const mailOff = 'E-posta gönderimi şu an kapalı. Kişiye bunu söyle ve ekrandaki WhatsApp düğmesiyle gönderebileceğini öner.';
+    if (channel === 'whatsapp') {
+        const st = await v.openShare('whatsapp');
+        if (!st || st.error) return failed(st);
+        return 'Ekranda yeşil "WhatsApp ile gönder" düğmesi açıldı. Kişiden ona dokunmasını, WhatsApp açılınca göndereceği kişiyi seçip göndermesini iste.';
+    }
+    const st = await v.openShare(other ? 'email' : null);
+    if (!st || st.error) return failed(st);
+    if (!st.mailReady) return mailOff;
+    if (other) return 'Ekranda e-posta adresi kutusu açıldı. Kişiden adresi yazıp Gönder düğmesine basmasını iste. Adresi sesle alma.';
+    const r = await v.sendEmail('');
+    if (r && r.ok) return 'Görsel kişinin hesabındaki e-posta adresine gönderildi. Bunu kısaca söyle; birkaç dakika içinde gelir, gelmezse istenmeyen e-posta klasörüne bakabilir.';
+    if (r && r.code === 'MAIL_NOT_CONFIGURED') return mailOff;
+    return `E-posta gönderilemedi (${(r && r.text) || 'hata'}). Kişiye söyle ve WhatsApp ile göndermeyi öner.`;
 }
 function voiceVisualClose(by) {
     const v = voiceState.visual;
@@ -13067,19 +13132,25 @@ function voiceLiveStart() {
         requestSession: (idx, handle) => API.request('POST', '/api/voice/live/session',
             handle ? { lang, model_index: idx, resume_handle: handle } : { lang, model_index: idx }, { timeoutMs: 20000 }),
         runTool: async (name, args) => {
-            // Görseli kapatmak tarayıcıda olur; sunucuya gitmez.
+            // Görseli kapatmak ve göndermek tarayıcıda olur (gönderme kendi ucunu çağırır).
             voiceVisualLog(`araç çağrıldı: ${name}`, args);
             if (name === 'hide_visual') {
                 const closed = voiceVisualClose('assistant');
                 voiceVisualLog(closed ? 'asistan kapattı' : 'kapatılacak görsel yoktu');
                 return closed ? 'Görsel kapatıldı.' : 'Ekranda açık görsel yoktu.';
             }
+            if (name === 'send_visual') {
+                try { return await voiceSendVisualTool(args || {}); } catch (err) {
+                    voiceVisualLog('gönderme hatası', err && err.message);
+                    return 'Gönderim şu an çalışmadı. Kişiye bunu söyle.';
+                }
+            }
             const r = await API.request('POST', '/api/voice/live/tool', { name, args, lang }, { timeoutMs: 60000 });
             voiceVisualLog(r && r.visual ? `sonuçta görsel var: ${r.visual.kind}` : 'sonuçta görsel yok', name);
             if (voiceState.live === session && r && r.visual) voiceVisualShow(r.visual, name);
             return (r && r.result) || '';
         },
-        isQuickTool: name => name === 'hide_visual',
+        isQuickTool: name => name === 'hide_visual' || name === 'send_visual',
         onState: st => {
             if (voiceState.live !== session) return;
             const m = VOICE_LIVE_TEXT[st];

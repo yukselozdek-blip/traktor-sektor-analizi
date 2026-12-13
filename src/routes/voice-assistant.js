@@ -42,6 +42,7 @@ const providers = require('../lib/ai-providers');
 const { toSpeechText, buildSystemPrompt, splitSpeechChunks, LANGS } = require('../lib/voice-text');
 const live = require('../lib/voice-live');
 const salesLib = require('../lib/sales-query');
+const { signVisual } = require('../lib/visual-share');
 const SALES_TOOL = salesLib.SALES_TOOL;
 const salesVisual = salesLib.salesVisual;
 
@@ -82,6 +83,10 @@ module.exports = function registerVoiceAssistant(app, ctx) {
     const salesQuery = ctx.salesQuery || salesLib.createSalesQuery(pool);
     // Sorudan marka ve il bulan yardımcılar (server.js): genel veri aracına sorulan satış sorusunun görseli için.
     const questionHelpers = ctx.questionHelpers || null;
+    // Görsel tarifleri kullanıcıya bağlı imzayla gider: "bunu gönder" denince (visual-share) yalnız sunucunun
+    // ürettiği rakamlar paylaşılır.
+    const visualSecret = ctx.visualSecret || require('../config').JWT_SECRET;
+    const signed = (visual, uid) => (visual ? signVisual(visual, uid, visualSecret) : null);
 
     // Verideki en son dönem: her soruda iki sorgu yerine bir dakikalık önbellek. Sunucudaki iki farklı biçim
     // ({ year, month } ya da { maxYear, maxMonth }) tek biçime getirilir.
@@ -350,7 +355,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 }
                 // Görüşme ekranında tam ekran açılacak rakamlar (yoksa null).
                 const shownVisual = visual ? (visual.sales || visual.other || null) : null;
-                res.json({ ok: true, answer, speech, speech_parts: parts, answer_id: answerId, lang, used, visual: shownVisual, elapsed_ms: Date.now() - t0 });
+                res.json({ ok: true, answer, speech, speech_parts: parts, answer_id: answerId, lang, used, visual: signed(shownVisual, uid), elapsed_ms: Date.now() - t0 });
             } catch (err) {
                 if (err instanceof providers.ProviderError) {
                     const detail = safeDetail(err.detail, cfg);
@@ -390,7 +395,9 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 model, lang, latest, persona: cfg.persona, voice: cfg.geminiTts.voice,
                 webSearch: cfg.webSearch, queryTool: QUERY_TOOL, resumeHandle, compiled, aliases
             });
-            // Ekrandaki görseli kapatma aracı tarayıcıda çalışır (sunucuya gelmez). Sıra: query_sales, hide_visual, ...
+            // Ekrandaki görseli kapatma ve gönderme araçları tarayıcıda çalışır (sunucuya gelmez).
+            // Sıra: query_sales, hide_visual, send_visual, ...
+            salesLib.addToLiveSetup(setup, live.SEND_VISUAL_TOOL);
             salesLib.addToLiveSetup(setup, live.HIDE_VISUAL_TOOL);
             salesLib.addToLiveSetup(setup, lang === 'tr' ? toLiveDeclaration(SALES_TOOL, { compiled, aliases }) : SALES_TOOL);
             const tok = await createLiveToken(cfg.geminiTts.key, model);
@@ -430,7 +437,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
                 const r = await runSalesQuery(isTr ? salesArgsFromLive(args, compiled, aliases) : args, latest);
                 logUsage();
                 // Görsel tarayıcıda gösterilir (model görmez): adlar asıl yazımıyla kalır.
-                return res.json({ ok: true, result: speakable(r.text), visual: r.visual, elapsed_ms: Date.now() - t0 });
+                return res.json({ ok: true, result: speakable(r.text), visual: signed(r.visual, uid), elapsed_ms: Date.now() - t0 });
             }
             if (b.name !== QUERY_TOOL.name) return res.status(400).json({ ok: false, error: 'Bilinmeyen araç' });
             let q = String(args.question || '').replace(/\s+/g, ' ').trim().slice(0, 500);
@@ -443,7 +450,7 @@ module.exports = function registerVoiceAssistant(app, ctx) {
             ]);
             logUsage();
             const result = String((r && r.answer) || 'Veri bulunamadı.').slice(0, 6000);
-            res.json({ ok: true, result: speakable(result), visual: visual || null, elapsed_ms: Date.now() - t0 });
+            res.json({ ok: true, result: speakable(result), visual: signed(visual, uid), elapsed_ms: Date.now() - t0 });
         } catch (err) {
             logRouteError(req, err, 'POST /api/voice/live/tool');
             res.status(500).json({ ok: false, error: 'Veri sorgusu çalışmadı' });
