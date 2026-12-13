@@ -129,49 +129,51 @@ const provinces = [
 ];
 
 // ============================================
-// ABONELİK MİMARİSİ (3 paket: Starter / Growth / Enterprise)
+// ABONELİK MİMARİSİ (3 paket: Starter / Growth / Enterprise, fiyatlar ABD doları)
 // ============================================
-// Karar gerekçesi: TÜİK aylık veri ritmi (T+15 gün), Türkiye B2B SaaS fiyat anchor noktaları,
-// pazarlama-finans dengesi (sabit MRR + esnek ARPU). AI sorgu sayısı kotalı (token değil),
-// kapsam (rakip sayısı, geriye dönük yıl) tier başına farklı, WhatsApp sadece Enterprise.
+// Karar gerekçesi (2026-12): fiyatlar USD; benzer pazar istihbaratı hizmetlerinin (Similarweb, Semrush,
+// Statista) giriş / profesyonel / kurumsal basamakları örnek alındı. Starter yüzeysel bir pazar
+// görünümüdür (özet panolar, 12 ay); derin analiz Growth'ta, sesli sohbet ve API yalnızca Enterprise'da.
+// TÜİK aylık veri ritmi (T+15 gün) korunur. WhatsApp kanalı kaldırıldı.
 
 const PLAN_FEATURE_CATALOG = {
     starter: [
-        'dashboard_basic',
-        'map_basic',
-        'historical_basic',         // 12 ay limit (limit ayrı kontrol edilir)
-        'province_basic',
-        'model_catalog',
-        'hp_segment_basic',
-        'brand_summary',
-        'export_limited'            // 50 satır/ay
+        'dashboard_basic',          // genel pazar panosu ve özet
+        'map_basic',                // Türkiye haritası (il yoğunluğu)
+        'historical_basic',         // son 12 ay
+        'brand_summary',            // marka ve distribütör özeti
+        'hp_segment_basic',         // HP segment merkezi (özet)
+        'model_catalog'             // model kataloğu
     ],
     growth: [
-        'competitor_analysis',      // 5 rakipe kadar
+        'province_basic',           // il analizi
+        'hp_segment_detail',        // Top 10 HP, OBT HP, marka HP detay, HP marka matrisi
+        'sales_analysis',           // satış analizi
+        'competitor_analysis',      // 5 rakibe kadar
         'brand_compare',
         'model_compare',
-        'province_top_brand',
+        'province_top_brand',       // il liderlik merkezi, bölgesel mekanizasyon
         'model_region_analysis',
         'media_watch',
-        'export_basic',             // sınırsız
+        'export_basic',             // sınırsız Excel/PDF
         'weather_data',
         'tarmakbir_view',
         'historical_extended',      // 36 ay
-        'ai_insights_limited'       // ayda 50 sorgu
+        'ai_insights_limited'       // yazılı yapay zekâ, ayda 100 sorgu
     ],
     enterprise: [
-        'ai_insights',              // sınırsız (fair use)
+        'voice_assistant',          // sesli sohbet (yalnızca Enterprise)
+        'ai_insights',              // sınırsız yazılı yapay zekâ (adil kullanım)
         'ai_forecast',
         'ai_brief',
         'automation_roadmap',
-        'whatsapp_query',           // 3 telefon hattı
         'priority_support',
-        'api_access',               // 10K istek/ay
+        'api_access',               // 10.000 istek/ay
         'custom_reports',
-        'scheduled_exports',        // zamanlanmış otomatik export
+        'scheduled_exports',
         'historical_full',          // tüm geçmiş
-        'unlimited_competitors',    // sınırsız rakip
-        'province_diff_alerts'      // il bazlı diff alarmı
+        'unlimited_competitors',
+        'province_diff_alerts'
     ]
 };
 
@@ -180,73 +182,67 @@ const enterpriseFeatures = [...growthFeatures, ...PLAN_FEATURE_CATALOG.enterpris
 
 // Kapsam (scope) limitleri — feature_keys yetmez, sayısal limitler buradan okunur
 const PLAN_LIMITS = {
-    starter:    { max_rivals: 0,   history_months: 12,   ai_queries_monthly: 0,    export_rows_monthly: 50,   api_requests_monthly: 0,     whatsapp_phones: 0 },
-    growth:     { max_rivals: 5,   history_months: 36,   ai_queries_monthly: 50,   export_rows_monthly: -1,   api_requests_monthly: 0,     whatsapp_phones: 0 },
-    enterprise: { max_rivals: -1,  history_months: -1,   ai_queries_monthly: -1,   export_rows_monthly: -1,   api_requests_monthly: 10000, whatsapp_phones: 3 }
+    starter:    { max_rivals: 0,   history_months: 12,   ai_queries_monthly: 0,    export_rows_monthly: 0,    api_requests_monthly: 0 },
+    growth:     { max_rivals: 5,   history_months: 36,   ai_queries_monthly: 100,  export_rows_monthly: -1,   api_requests_monthly: 0 },
+    enterprise: { max_rivals: -1,  history_months: -1,   ai_queries_monthly: -1,   export_rows_monthly: -1,   api_requests_monthly: 10000 }
 };
 
 const subscriptionPlans = [
     {
         name: 'Starter', slug: 'starter', tier_rank: 1,
-        price_monthly: 990.00, price_yearly: 9990.00, currency: 'TRY',
-        description: 'Kendi markanızın saha verisini tek panoda izleyin',
+        price_monthly: 29.00, price_yearly: 290.00, currency: 'USD',
+        description: 'Pazarın genel resmini tek bakışta görün',
         features: JSON.stringify([
-            'Kendi marka satış ve pazar payı verileri',
-            'İl analizi ve Türkiye haritası',
+            'Genel pazar panosu ve marka sıralaması',
+            'Türkiye haritasında il yoğunluğu',
+            'Marka ve distribütör özeti',
+            'HP segment özeti ve model kataloğu',
             'Son 12 ay tarihsel veri',
-            'HP segment dağılımı',
-            'Model kataloğu',
             'Aylık tescil güncellemesi (TÜİK T+15 gün)',
-            'Aylık 50 satır Excel/PDF export',
-            'E-posta bildirimi (yeni veri yayımlandığında)',
-            '2 kullanıcı koltuğu'
+            '1 kullanıcı'
         ]),
         feature_keys: JSON.stringify(PLAN_FEATURE_CATALOG.starter),
         plan_limits: JSON.stringify(PLAN_LIMITS.starter),
-        max_users: 2,
-        has_ai_insights: false, has_competitor_analysis: false, has_weather_data: false, has_export: true
+        max_users: 1,
+        has_ai_insights: false, has_competitor_analysis: false, has_weather_data: false, has_export: false
     },
     {
         name: 'Growth', slug: 'growth', tier_rank: 2,
-        price_monthly: 2990.00, price_yearly: 29990.00, currency: 'TRY',
-        description: 'Rakip baskısını izleyin, marka/model kıyaslayın, AI ile derinleşin',
+        price_monthly: 149.00, price_yearly: 1490.00, currency: 'USD',
+        description: 'İl, model ve rakip düzeyinde derin analiz',
         features: JSON.stringify([
             'Tüm Starter özellikleri',
+            'İl analizi ve il liderlik merkezi',
+            'HP segment detayları ve satış analizi',
             'Rakip analizi (5 rakibe kadar)',
             'Marka ve model karşılaştırma stüdyoları',
-            'İl liderlik merkezi',
-            'Model-Bölge analizi',
-            'Marka Medya Radarı (TR kaynaklar)',
-            'İklim Komuta Merkezi',
-            'Sınırsız Excel/PDF export',
+            'Model-bölge analizi',
+            'Marka Medya Radarı ve İklim Komuta Merkezi',
+            'Sınırsız Excel/PDF dışa aktarma',
             'Son 36 ay tarihsel veri',
-            'AI Öngörüler (ayda 50 sorgu dahil)',
-            'Aylık yönetici brifi PDF',
-            '8 kullanıcı koltuğu'
+            'Yazılı yapay zekâ asistanı (ayda 100 soru)',
+            '5 kullanıcı'
         ]),
         feature_keys: JSON.stringify(growthFeatures),
         plan_limits: JSON.stringify(PLAN_LIMITS.growth),
-        max_users: 8,
+        max_users: 5,
         has_ai_insights: true, has_competitor_analysis: true, has_weather_data: true, has_export: true
     },
     {
         name: 'Enterprise', slug: 'enterprise', tier_rank: 3,
-        price_monthly: 9990.00, price_yearly: 99990.00, currency: 'TRY',
-        description: 'Sınırsız rakip, AI savaş odası, WhatsApp sorgu kanalı ve API erişimi',
+        price_monthly: 499.00, price_yearly: 4990.00, currency: 'USD',
+        description: 'Sesli yapay zekâ, sınırsız kapsam ve API',
         features: JSON.stringify([
             'Tüm Growth özellikleri',
+            'Sesli sohbet: verinizle konuşarak soru sorun',
+            'Sınırsız yazılı yapay zekâ (adil kullanım)',
             'Sınırsız rakip analizi',
-            'Sınırsız AI Öngörüler (fair use)',
-            '12 aylık + uzun vade tahmin omurgası',
-            'AI yönetici brifi (kişiye özel)',
-            'WhatsApp sorgu kanalı (3 telefon)',
-            'API erişimi (10.000 istek/ay)',
-            'Otomasyon yol haritası',
-            'Zamanlanmış otomatik raporlar',
-            'İl bazlı diff alarmları',
-            'Tüm tarihsel veri + erken erişim',
-            'Öncelikli destek (4 saat SLA)',
-            '25 kullanıcı koltuğu'
+            'Tüm tarihsel veri',
+            'Yapay zekâ tahmini ve kişiye özel yönetici brifi',
+            'API erişimi (ayda 10.000 istek)',
+            'Zamanlanmış raporlar ve il bazlı değişim alarmları',
+            'Öncelikli destek (4 saat içinde yanıt)',
+            '25 kullanıcı'
         ]),
         feature_keys: JSON.stringify(enterpriseFeatures),
         plan_limits: JSON.stringify(PLAN_LIMITS.enterprise),

@@ -1049,9 +1049,15 @@ function navigateTo(page, opts = {}) {
         'prov-top-brand': ['province_top_brand'],
         'model-region': ['model_region_analysis'],
         'weather': ['weather_data'],
+        'province': ['province_basic'],
+        'sales': ['sales_analysis'],
+        'regional-index': ['province_top_brand'],
+        'tarmakbir': ['tarmakbir_view'],
+        'tarmakbir2': ['tarmakbir_view'],
         'ai-insights': ['ai_insights', 'ai_insights_limited'],
         'chatbot': ['ai_insights', 'ai_insights_limited'],
-        'voice': ['ai_insights', 'ai_insights_limited']
+        // Sesli sohbet yalnızca Enterprise pakette.
+        'voice': ['voice_assistant']
     };
     const requiredKeys = PAGE_FEATURE_GATES[page];
     if (requiredKeys && requiredKeys.length > 0) {
@@ -11589,9 +11595,9 @@ async function loadSubscriptionPage() {
         let safePlans = Array.isArray(plans) ? plans : [];
         if (safePlans.length === 0) {
             safePlans = [
-                { id: 0, name: 'Starter', slug: 'starter', tier_rank: 1, price_monthly: 990, price_yearly: 9990, currency: 'TRY', description: 'Kendi markanızın saha verisini tek panoda izleyin', features: '["Kendi marka satış ve pazar payı","İl analizi ve harita","Son 12 ay tarihsel veri","HP segment dağılımı","Model kataloğu","Aylık tescil güncellemesi","Aylık 50 satır export"]', max_users: 2, has_ai_insights: false, has_competitor_analysis: false, has_weather_data: false, has_export: true },
-                { id: 0, name: 'Growth', slug: 'growth', tier_rank: 2, price_monthly: 2990, price_yearly: 29990, currency: 'TRY', description: 'Rakip baskısını izleyin, AI ile derinleşin', features: '["Tüm Starter özellikleri","Rakip analizi (5 rakipe kadar)","Marka ve model karşılaştırma","İl liderlik merkezi","Marka Medya Radarı","İklim Komuta Merkezi","Sınırsız export","Son 36 ay veri","AI Öngörüler (ayda 50 sorgu)","Aylık yönetici brifi"]', max_users: 8, has_ai_insights: true, has_competitor_analysis: true, has_weather_data: true, has_export: true },
-                { id: 0, name: 'Enterprise', slug: 'enterprise', tier_rank: 3, price_monthly: 9990, price_yearly: 99990, currency: 'TRY', description: 'Sınırsız rakip, AI savaş odası, WhatsApp ve API', features: '["Tüm Growth özellikleri","Sınırsız rakip","Sınırsız AI Öngörüler","12 aylık + uzun vade tahmin","WhatsApp sorgu kanalı (3 telefon)","API erişimi (10K istek/ay)","Otomasyon yol haritası","Zamanlanmış raporlar","İl bazlı diff alarmları","Tüm tarihsel veri","Öncelikli destek (4 saat SLA)"]', max_users: 25, has_ai_insights: true, has_competitor_analysis: true, has_weather_data: true, has_export: true }
+                {"id":0,"name":"Starter","slug":"starter","tier_rank":1,"price_monthly":29,"price_yearly":290,"currency":"USD","description":"Pazarın genel resmini tek bakışta görün","features":"[\"Genel pazar panosu ve marka sıralaması\",\"Türkiye haritasında il yoğunluğu\",\"Marka ve distribütör özeti\",\"HP segment özeti ve model kataloğu\",\"Son 12 ay tarihsel veri\",\"Aylık tescil güncellemesi (TÜİK T+15 gün)\",\"1 kullanıcı\"]","max_users":1,"has_ai_insights":false,"has_competitor_analysis":false,"has_weather_data":false,"has_export":false},
+                {"id":0,"name":"Growth","slug":"growth","tier_rank":2,"price_monthly":149,"price_yearly":1490,"currency":"USD","description":"İl, model ve rakip düzeyinde derin analiz","features":"[\"Tüm Starter özellikleri\",\"İl analizi ve il liderlik merkezi\",\"HP segment detayları ve satış analizi\",\"Rakip analizi (5 rakibe kadar)\",\"Marka ve model karşılaştırma stüdyoları\",\"Model-bölge analizi\",\"Marka Medya Radarı ve İklim Komuta Merkezi\",\"Sınırsız Excel/PDF dışa aktarma\",\"Son 36 ay tarihsel veri\",\"Yazılı yapay zekâ asistanı (ayda 100 soru)\",\"5 kullanıcı\"]","max_users":5,"has_ai_insights":true,"has_competitor_analysis":true,"has_weather_data":true,"has_export":true},
+                {"id":0,"name":"Enterprise","slug":"enterprise","tier_rank":3,"price_monthly":499,"price_yearly":4990,"currency":"USD","description":"Sesli yapay zekâ, sınırsız kapsam ve API","features":"[\"Tüm Growth özellikleri\",\"Sesli sohbet: verinizle konuşarak soru sorun\",\"Sınırsız yazılı yapay zekâ (adil kullanım)\",\"Sınırsız rakip analizi\",\"Tüm tarihsel veri\",\"Yapay zekâ tahmini ve kişiye özel yönetici brifi\",\"API erişimi (ayda 10.000 istek)\",\"Zamanlanmış raporlar ve il bazlı değişim alarmları\",\"Öncelikli destek (4 saat içinde yanıt)\",\"25 kullanıcı\"]","max_users":25,"has_ai_insights":true,"has_competitor_analysis":true,"has_weather_data":true,"has_export":true}
             ];
         }
         let safeProviders = Array.isArray(providers) ? providers : [];
@@ -11646,10 +11652,10 @@ async function loadSubscriptionPage() {
                     <h3 class="sub-plan-name">${subEscape(plan.name)}</h3>
                     <p class="sub-plan-desc">${subEscape(plan.description || '')}</p>
                     <div class="sub-plan-price">
-                        <strong>₺${formatNumber(price)}</strong>
+                        <strong>${formatMoney(price, plan.currency)}</strong>
                         <span>/ ${period === 'yearly' ? 'yıl' : 'ay'}</span>
                     </div>
-                    ${period === 'yearly' && plan.price_monthly ? `<small class="sub-plan-equiv">Aylık: ₺${formatNumber(Math.round((plan.price_yearly || 0) / 12))}</small>` : ''}
+                    ${period === 'yearly' && plan.price_monthly ? `<small class="sub-plan-equiv">Aylık: ${formatMoney(Math.round((plan.price_yearly || 0) / 12), plan.currency)}</small>` : ''}
                     <ul class="sub-feature-list">
                         ${features.map(f => `<li><i class="fas fa-check-circle"></i><span>${subEscape(f)}</span></li>`).join('')}
                     </ul>
@@ -11712,7 +11718,7 @@ async function loadSubscriptionPage() {
                 <td>${new Date(inv.created_at).toLocaleDateString('tr-TR')}</td>
                 <td>${subEscape(inv.plan_name || '-')}</td>
                 <td>${subEscape(inv.provider || '-')}</td>
-                <td>₺${formatNumber(inv.amount)}</td>
+                <td>${formatMoney(inv.amount, inv.currency || 'TRY')}</td>
                 <td><span class="sub-flag ${inv.status === 'completed' ? 'is-up' : inv.status === 'failed' ? 'is-down' : 'is-warn'}">${subEscape(inv.status)}</span></td>
                 <td>${inv.bank_reference ? `<code>${subEscape(inv.bank_reference)}</code>` : (inv.invoice_url ? `<a href="${subEscape(inv.invoice_url)}" target="_blank">PDF</a>` : '-')}</td>
             </tr>
@@ -11728,7 +11734,7 @@ async function loadSubscriptionPage() {
                     <div>
                         <span class="sub-hero-pill"><i class="fas fa-bolt"></i> 3 paket · 3 ödeme yöntemi</span>
                         <h2>İhtiyacınıza uygun paketi seçin</h2>
-                        <p>Starter ile kendi markanızı, Growth ile rakipleri ve AI'ı, Enterprise ile sınırsız rakip + WhatsApp + API katmanını açın. Yıllık ödemede yaklaşık 2,4 ay hediye.</p>
+                        <p>Starter ile pazarın genel resmini, Growth ile il, model ve rakip analizini, Enterprise ile sesli sohbeti, sınırsız kapsamı ve API'yi açın. Fiyatlar ABD doları; yıllık ödemede 2 ay hediye.</p>
                     </div>
                     ${periodSwitchHtml}
                 </section>
@@ -11750,7 +11756,7 @@ async function loadSubscriptionPage() {
                             <span>Sağlayıcı</span><strong>${subEscape(selectedProvider?.name || '-')}</strong>
                         </div>
                         <div class="sub-summary-row sub-summary-total">
-                            <span>Toplam</span><strong>₺${formatNumber(checkoutPrice)}</strong>
+                            <span>Toplam</span><strong>${formatMoney(checkoutPrice, selectedPlan?.currency)}</strong>
                         </div>
                         <button class="sub-btn-primary" id="subCheckoutBtn" data-on-click="subStartCheckout()" ${!selectedPlan || !selectedProvider ? 'disabled' : ''}>
                             <i class="fas fa-arrow-right"></i>
@@ -11778,7 +11784,7 @@ async function loadSubscriptionPage() {
                             <td>${new Date(inv.created_at).toLocaleDateString('tr-TR')}</td>
                             <td>${subEscape(inv.plan_name || '-')}</td>
                             <td>${subEscape(inv.provider || '-')}</td>
-                            <td>₺${formatNumber(inv.amount)}</td>
+                            <td>${formatMoney(inv.amount, inv.currency || 'TRY')}</td>
                             <td><span class="sub-flag ${inv.status === 'completed' ? 'is-up' : inv.status === 'failed' ? 'is-down' : 'is-warn'}">${subEscape(inv.status)}</span></td>
                             <td>${inv.bank_reference ? `<code>${subEscape(inv.bank_reference)}</code>` : (inv.invoice_url ? `<a href="${subEscape(inv.invoice_url)}" target="_blank">PDF</a>` : '-')}</td>
                         </tr>
@@ -11823,7 +11829,6 @@ async function loadSubscriptionPage() {
                                 ${fmt(u.ai_queries, lim.ai_queries_monthly, 'AI sorgu')}
                                 ${fmt(u.exports, lim.export_rows_monthly, 'Export satırı')}
                                 ${fmt(u.api_requests, lim.api_requests_monthly, 'API isteği')}
-                                ${fmt(u.whatsapp_queries, -1, 'WhatsApp sorgusu')}
                             </div>
                         </section>
                     `;
@@ -11916,21 +11921,29 @@ async function ensureFeatureAccess(featureKeys, page) {
 
 function checkFeatureAgainst(me, featureKeys) {
     if (!me) return { allowed: false, reason: 'no_subscription', me: null };
-    if (me.role === 'admin') return { allowed: true, me };
+    // Yönetici her şeyi görür; ancak bir paketi önizliyorsa o paketin özelliklerine göre davranılır.
+    if (me.role === 'admin' && !me.preview_plan_slug) return { allowed: true, me };
     if (!me.has_active_subscription) return { allowed: false, reason: 'no_subscription', me };
     const userKeys = me.feature_keys || [];
     const hasAny = featureKeys.some(k => userKeys.includes(k));
     return { allowed: hasAny, reason: hasAny ? 'ok' : 'feature_locked', me };
 }
 
+// Kilitli bir özelliğin hangi pakette açıldığını gösterir (yalnızca bilgi; asıl kontrol sunucuda).
+const ENTERPRISE_ONLY_FEATURES = ['voice_assistant', 'ai_insights', 'ai_forecast', 'ai_brief', 'api_access', 'custom_reports', 'scheduled_exports', 'historical_full', 'unlimited_competitors', 'province_diff_alerts', 'automation_roadmap'];
+function requiredPlanLabel(featureKeys) {
+    return (featureKeys || []).every(k => ENTERPRISE_ONLY_FEATURES.includes(k)) ? 'Enterprise' : 'Growth';
+}
+
 function renderPaywallOverlay(featureKeys, pageLabel) {
     const featureNames = featureKeys.join(', ');
+    const planLabel = requiredPlanLabel(featureKeys);
     return `
         <div class="paywall-overlay">
             <div class="paywall-card">
                 <i class="fas fa-lock paywall-icon"></i>
-                <h2>Bu sekme premium pakette</h2>
-                <p>${subEscape(pageLabel || 'Bu özellik')} için planınızı yükseltmeniz gerekiyor.</p>
+                <h2>Bu sekme ${subEscape(planLabel)} paketinde</h2>
+                <p>${subEscape(pageLabel || 'Bu özellik')} için ${subEscape(planLabel)} veya üstü bir pakete geçebilirsiniz.</p>
                 <small class="paywall-keys">Gerekli özellik: <code>${subEscape(featureNames)}</code></small>
                 <div class="paywall-actions">
                     <button class="sub-btn-primary" data-on-click="navigateTo('subscription')">
@@ -12038,12 +12051,10 @@ async function loadSettingsPage() {
         ` : ''}
         ${buildSuperuserPreviewCardHtml()}
         <div id="mfaCardHost"></div>
-        <div id="whatsappApprovalsHost"></div>
         <div id="inviteCodesHost"></div>
     `;
 
     renderMfaCard();
-    if (currentUser?.role === 'admin') renderWhatsappApprovalsCard();
     if (currentUser?.role === 'admin') renderInviteCodesCard();
     if (showDeployTools) {
         refreshDeployStatus(true);
@@ -13317,14 +13328,14 @@ async function voiceDockOpen(opts = {}) {
     voiceSetPhase('idle');
     let early = false;
     if (listen && voiceSpeechRecognition() && !voiceState.busy) { voiceStartListening(); early = voiceState.phase === 'listening'; }
-    const access = await ensureFeatureAccess(['ai_insights', 'ai_insights_limited'], 'voice');
+    const access = await ensureFeatureAccess(['voice_assistant'], 'voice');
     if (voiceState.ui !== 'voiceDock' || dock.hidden) return;
     // Paket bilgisi alınamadıysa (ağ hatası) paneli kapatmayız; sunucu yine paket kontrolünü yapar.
     if (!access.allowed && access.reason !== 'unknown') {
         voiceEl('Stream').innerHTML = `<div class="chatbot-empty">
             <div class="chatbot-empty__icon" aria-hidden="true"><i class="fas fa-lock"></i></div>
-            <h3>Sesli Asistan paketinizde yok</h3>
-            <p>Bu özellik için planınızı yükseltmeniz gerekiyor.</p>
+            <h3>Sesli sohbet Enterprise paketinde</h3>
+            <p>Verinizle konuşarak soru sormak için Enterprise paketine geçebilirsiniz.</p>
             <button type="button" class="chatbot-suggestion-chip" data-voice-upgrade>Paketleri gör</button>
         </div>`;
         voiceEl('Stream').querySelector('[data-voice-upgrade]').addEventListener('click', () => { voiceDockClose(); navigateTo('subscription'); });
@@ -13557,7 +13568,6 @@ async function govRenderOverview(host) {
             ${govCard('fa-envelope', '#a855f7', n(u.unverified), 'DOĞRULANMAMIŞ E-POSTA', '')}
             ${govCard('fa-hourglass-half', '#f59e0b', n(o.subscriptions.expiring_7d), '7 GÜNDE BİTECEK ABONELİK', '')}
             ${govCard('fa-robot', '#06b6d4', n(o.ai_30d.queries), 'AI SORGUSU (30 GÜN)', '₺' + (Number(o.ai_30d.cost_tl) || 0).toFixed(2) + ' tahmini maliyet')}
-            ${govCard('fa-whatsapp fab', '#22c55e', n(o.whatsapp.pending), 'WHATSAPP ONAY BEKLEYEN', n(o.whatsapp.approved) + ' onaylı numara')}
             ${govCard('fa-ticket', '#6366f1', n(o.invites.usable), 'KULLANILABİLİR DAVET KODU', '')}
         </div>
         <div class="grid-2" style="margin-top:20px">
@@ -13744,6 +13754,16 @@ async function loadNotifications() {
 // ============================================
 // UTILITY FUNCTIONS
 // ============================================
+// Para birimine göre tutar: USD → $1,490; TRY → ₺1.490. Eski kayıtlar kendi para birimiyle gösterilir.
+function formatMoney(amount, currency) {
+    const cur = String(currency || 'USD').toUpperCase();
+    const n = Number(amount) || 0;
+    if (cur === 'TRY') return '₺' + formatNumber(n);
+    try {
+        return new Intl.NumberFormat('en-US', { style: 'currency', currency: cur, maximumFractionDigits: n % 1 ? 2 : 0 }).format(n);
+    } catch (e) { return formatNumber(n) + ' ' + cur; }
+}
+
 function formatNumber(num) {
     if (num == null) return '-';
     return parseInt(num).toLocaleString('tr-TR');
@@ -20112,47 +20132,6 @@ document.addEventListener('DOMContentLoaded', () => {
     initTurkishCopyGuard();
     init();
 });
-
-// ============================================
-// ADMIN: WHATSAPP NUMARA ONAYLARI
-// ============================================
-async function renderWhatsappApprovalsCard() {
-    const host = document.getElementById('whatsappApprovalsHost');
-    if (!host || currentUser?.role !== 'admin') return;
-    host.innerHTML = `
-        <div class="card" style="margin-top:24px;">
-            <div class="card-header"><h3><i class="fas fa-phone"></i> WhatsApp Numara Onayları</h3></div>
-            <div class="card-body" id="whatsappApprovalsBody" role="region" aria-label="WhatsApp numara onayları" aria-live="polite">Yükleniyor...</div>
-        </div>`;
-    const body = document.getElementById('whatsappApprovalsBody');
-    try {
-        const data = await API.get('/api/admin/whatsapp-phones?status=pending&_=' + Date.now());
-        const rows = (data && data.phones) || [];
-        if (!rows.length) { body.innerHTML = '<p style="color:var(--text-muted)">Onay bekleyen numara yok.</p>'; return; }
-        body.innerHTML = rows.map(p => `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--border-color,#33415555);">
-                <div>
-                    <div style="font-weight:600">${escapeHtml(p.user_email || '-')}${p.brand ? ' · ' + escapeHtml(p.brand) : ''}</div>
-                    <div style="font-size:13px;color:var(--text-muted)">${escapeHtml(p.phone_e164 || p.phone_masked || '')} · <span>Onay bekliyor</span></div>
-                </div>
-                <div style="display:flex;gap:8px;">
-                    <button type="button" class="btn-filter" aria-label="${escapeHtml((p.user_email || '') + ' numarasını onayla')}" data-wa-id="${escapeHtml(String(p.id))}" data-wa-action="approve">Onayla</button>
-                    <button type="button" class="btn-filter" style="background:var(--bg-card-hover);color:var(--text-primary);" aria-label="${escapeHtml((p.user_email || '') + ' numarasını reddet')}" data-wa-id="${escapeHtml(String(p.id))}" data-wa-action="reject">Reddet</button>
-                </div>
-            </div>`).join('');
-        body.querySelectorAll('button[data-wa-action]').forEach(btn => {
-            btn.addEventListener('click', async () => {
-                btn.disabled = true;
-                try {
-                    await API.post(`/api/admin/whatsapp-phones/${encodeURIComponent(btn.dataset.waId)}/${btn.dataset.waAction}`, {});
-                } catch (e) { alert(e.message || 'İşlem başarısız'); }
-                renderWhatsappApprovalsCard();
-            });
-        });
-    } catch (e) {
-        body.innerHTML = `<p style="color:var(--danger)">${escapeHtml(e.message || 'Yüklenemedi')}</p>`;
-    }
-}
 
 // ============================================
 // ADMIN: DAVET KODLARI

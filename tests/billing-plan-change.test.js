@@ -18,7 +18,7 @@ describe('billing plan değişikliği (entitled kullanıcı erişimini korur)', 
         const mk = async (slug, ai) => (await s.pool.query(
             `INSERT INTO subscription_plans (name, slug, price_monthly, price_yearly, plan_limits, feature_keys)
              VALUES ($1, $1, 10, 100, $2::jsonb, $3::jsonb) RETURNING id`,
-            [slug, JSON.stringify({ max_rivals: 2, history_months: 12, ai_queries_monthly: ai, export_rows_monthly: 10, api_requests_monthly: 0, whatsapp_phones: 1 }),
+            [slug, JSON.stringify({ max_rivals: 2, history_months: 12, ai_queries_monthly: ai, export_rows_monthly: 10, api_requests_monthly: 0 }),
              JSON.stringify(['ai_insights'])])).rows[0].id;
         starterId = await mk('pc-starter', 5);
         growthId = await mk('pc-growth', 50);

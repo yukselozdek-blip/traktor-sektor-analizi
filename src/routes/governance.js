@@ -1,6 +1,6 @@
 'use strict';
 // Yönetişim paneli (yalnızca yönetici): özet göstergeler ve giriş denetim kaydı.
-// Yeni veri toplama yok: mevcut tablolardan (users, subscriptions, ai_usage_log, auth_audit, whatsapp_phones, invite_codes) okunur.
+// Yeni veri toplama yok: mevcut tablolardan (users, subscriptions, ai_usage_log, auth_audit, invite_codes) okunur.
 // Herkese açık uç yoktur; tüm yollar authMiddleware + adminOnly.
 const { logRouteError } = require('../lib/log-error');
 
@@ -14,7 +14,7 @@ module.exports = function registerGovernance(app, ctx) {
 
     app.get('/api/admin/governance/overview', authMiddleware, adminOnly, async (req, res) => {
         try {
-            const [users, mfa, subs, expiring, aiTotals, aiByFeature, aiTopUsers, authEvents, failedIps, wa, invites] = await Promise.all([
+            const [users, mfa, subs, expiring, aiTotals, aiByFeature, aiTopUsers, authEvents, failedIps, invites] = await Promise.all([
                 one(`SELECT COUNT(*)::int AS total,
                             COUNT(*) FILTER (WHERE is_active)::int AS active,
                             COUNT(*) FILTER (WHERE role = 'admin')::int AS admins,
@@ -45,9 +45,6 @@ module.exports = function registerGovernance(app, ctx) {
                       WHERE created_at >= NOW() - INTERVAL '24 hours' AND event IN ('login_failed', 'login_failed_unknown', 'mfa_failed')
                         AND ip_address IS NOT NULL
                       GROUP BY ip_address ORDER BY n DESC LIMIT 5`),
-                one(`SELECT COUNT(*) FILTER (WHERE admin_approved IS NOT TRUE AND admin_rejected_at IS NULL)::int AS pending,
-                            COUNT(*) FILTER (WHERE admin_approved)::int AS approved
-                     FROM whatsapp_phones`),
                 one(`SELECT COUNT(*) FILTER (WHERE is_active AND (expires_at IS NULL OR expires_at > NOW()) AND used_count < max_uses)::int AS usable
                      FROM invite_codes`)
             ]);
@@ -57,7 +54,6 @@ module.exports = function registerGovernance(app, ctx) {
                 subscriptions: { by_status: subs, expiring_7d: expiring.n || 0 },
                 ai_30d: { ...aiTotals, tokens: Number(aiTotals.tokens || 0), by_feature: aiByFeature, top_users: aiTopUsers },
                 auth_7d: { events: authEvents, failed_by_ip_24h: failedIps },
-                whatsapp: wa,
                 invites
             });
         } catch (err) { logRouteError(req, err, 'GET /api/admin/governance/overview'); res.status(500).json({ error: 'Sunucu hatası' }); }

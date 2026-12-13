@@ -1,5 +1,7 @@
 # Railway n8n Architecture
 
+> **Güncel değil (2026-12):** WhatsApp satış asistanı uygulamadan kaldırıldı. Aşağıdaki WhatsApp akışı yalnızca geçmiş kayıt olarak duruyor; n8n servisi bu iş akışlarını artık otomatik içe aktarmıyor. Daha önce içe aktarılmış iş akışları n8n arayüzünden pasifleştirilmelidir.
+
 Bu proje icin hedef Railway topolojisi sudur:
 
 - `affectionate-blessing`: uygulama ve raporlama backend'i

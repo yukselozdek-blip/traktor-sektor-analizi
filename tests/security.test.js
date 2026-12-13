@@ -1,11 +1,9 @@
 'use strict';
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
 const { startServer, SKIP_DB, SKIP_REASON, INSIGHTS_API_KEY } = require('./helpers');
 
-const WA_SECRET = 'wa-test-secret';
 const ADMIN_ROUTES = [
     ['POST', '/api/admin/reseed-sales'],
     ['POST', '/api/admin/seed-sales'],
@@ -19,7 +17,7 @@ describe('security (HTTP, child-process server)', { skip: SKIP_DB && SKIP_REASON
     let s, admin, brand;
     // Login limiter: 15 / 5 dk. Bu dosya toplam 3 (token) + 2 + 6 = 11 login çağrısı yapar.
     before(async () => {
-        s = await startServer({ env: { WHATSAPP_APP_SECRET: WA_SECRET } });
+        s = await startServer();
         admin = await s.createUserWithToken({ role: 'admin' });
         brand = await s.createUserWithToken({ role: 'brand_user' });
     });
@@ -104,18 +102,4 @@ describe('security (HTTP, child-process server)', { skip: SKIP_DB && SKIP_REASON
         assert.ok(r2.status >= 400 && r2.status < 500, `status ${r2.status}`);
     });
 
-    it('whatsapp webhook: missing/invalid signature -> 401, valid HMAC -> 200', async () => {
-        const raw = JSON.stringify({ entry: [] });
-        const h = { 'Content-Type': 'application/json' };
-        assert.equal((await s.api('POST', '/api/public/whatsapp/webhook', { headers: h, rawBody: raw })).status, 401);
-        assert.equal((await s.api('POST', '/api/public/whatsapp/webhook', { headers: { ...h, 'x-hub-signature-256': 'sha256=00' }, rawBody: raw })).status, 401);
-        const sig = 'sha256=' + crypto.createHmac('sha256', WA_SECRET).update(raw).digest('hex');
-        const ok = await s.api('POST', '/api/public/whatsapp/webhook', { headers: { ...h, 'x-hub-signature-256': sig }, rawBody: raw });
-        assert.equal(ok.status, 200);
-    });
-
-    it('assistant sales-query without WHATSAPP_QUERY_API_KEY -> 503', async () => {
-        const r = await s.api('POST', '/api/public/assistant/sales-query', { body: { question: 'test' } });
-        assert.equal(r.status, 503);
-    });
 });

@@ -61,6 +61,29 @@
         updateHeader();
     }
 
+    // ---- Paketler: aylık / yıllık fiyat seçici ----
+    // JS yoksa aylık fiyat ve altında yıllık satır görünür; seçici yalnızca görünümü değiştirir.
+    var billingButtons = document.querySelectorAll('[data-billing]');
+    var plansGrid = document.querySelector('.lp-plans');
+    function setBilling(period) {
+        Array.prototype.forEach.call(billingButtons, function (btn) {
+            var active = btn.getAttribute('data-billing') === period;
+            btn.classList.toggle('is-active', active);
+            btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        if (plansGrid) plansGrid.classList.toggle('is-yearly', period === 'yearly');
+        Array.prototype.forEach.call(document.querySelectorAll('[data-price-monthly]'), function (el) {
+            var amount = el.querySelector('.lp-plan__amount');
+            var per = el.querySelector('.lp-plan__per');
+            if (amount) amount.textContent = el.getAttribute(period === 'yearly' ? 'data-price-yearly' : 'data-price-monthly');
+            var perText = el.getAttribute(period === 'yearly' ? 'data-per-yearly' : 'data-per-monthly');
+            if (per) per.textContent = (window.I18N && typeof window.I18N.t === 'function') ? window.I18N.t(perText) : perText;
+        });
+    }
+    Array.prototype.forEach.call(billingButtons, function (btn) {
+        btn.addEventListener('click', function () { setBilling(btn.getAttribute('data-billing')); });
+    });
+
     // ---- Kaydırmada belirme ----
     var revealItems = document.querySelectorAll('[data-reveal]');
     if (!reduceMotion && 'IntersectionObserver' in window && revealItems.length) {

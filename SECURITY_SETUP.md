@@ -9,7 +9,6 @@
 - [ ] **SUPERUSER_EMAILS Ayarla**: `SUPERUSER_EMAILS` çevre değişkenine yönetici email adreslerini ayarla (virgülle ayrılmış)
 - [ ] **CORS_ORIGINS Ayarla**: `CORS_ORIGINS` çevre değişkenine izin verilen domain'leri ayarla
 - [ ] **Google OAuth Ayarla**: `GOOGLE_OAUTH_CLIENT_ID` çevre değişkenini Google Cloud Console'dan alınan ID ile güncelle
-- [ ] **WhatsApp Entegrasyonunu Ayarla**: `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET` çevre değişkenlerini Meta Business Platform'dan alınan değerlerle güncelle
 - [ ] **INSIGHTS_API_KEY Ayarla**: İç API anahtarı için `INSIGHTS_API_KEY` çevre değişkenini belirle
 
 ## Veritabanı Temizliği
@@ -31,7 +30,7 @@ git push --force-with-lease
 ## N8N Kimlik Bilgileri
 
 - [ ] **N8N Şifrelerini Değiştir**: `N8N_BASIC_AUTH_PASSWORD` ve `N8N_ENCRYPTION_KEY` çevre değişkenlerini güvenli değerler ile güncelle
-- [ ] **N8N Credential Store Kullan**: İş akışlarında kullanılan kimlik bilgileri (WhatsApp, API anahtarları) N8N'in yerleşik credential store'unda sakla (ortam değişkenlerinde değil)
+- [ ] **N8N Credential Store Kullan**: İş akışlarında kullanılan kimlik bilgileri (API anahtarları) N8N'in yerleşik credential store'unda sakla (ortam değişkenlerinde değil)
 
 ## Ortam Değişkenleri
 
@@ -90,7 +89,7 @@ isteklerde (POST/PUT/PATCH/DELETE) CSRF koruması: `X-Requested-With: XMLHttpReq
 pasife alınırsa/rolü değişirse en geç 60 sn içinde etkili olur (JWT'deki rol değil DB'deki rol esastır).
 
 **Üretim tespiti:** `NODE_ENV=production` **veya** Railway'in kendi ortam değişkenleri (`RAILWAY_ENVIRONMENT*`,
-`RAILWAY_PROJECT_ID`). Üretimde: mock ödeme kapalı, ayrıntılı hata mesajları kapalı, Secure çerez, WhatsApp webhook imzası zorunlu.
+`RAILWAY_PROJECT_ID`). Üretimde: mock ödeme kapalı, ayrıntılı hata mesajları kapalı, Secure çerez.
 Yine de Railway'de `NODE_ENV=production` tanımlamanız önerilir.
 
 **CSP:** Zorunlu. Betikler yalnızca kendi sunucumuzdan (`/vendor/*`: Chart.js, Leaflet, DOMPurify, Font Awesome, yazı tipleri) ve
@@ -100,15 +99,13 @@ Betikler için `'unsafe-inline'` **kapalı** (`script-src 'self'` + `script-src-
 **Ödeme:** Abonelik yalnızca imzalı sağlayıcı webhook'u ile aktive edilir. Sahte (MOCK) ödeme yalnızca geliştirmede veya
 `ALLOW_MOCK_BILLING=1` ile çalışır. Stripe/iyzico anahtarları tanımlı değilse üretimde kart ödemesi `503` döner; banka havalesi (admin onaylı) çalışır.
 
-**WhatsApp:** Üretimde `WHATSAPP_APP_SECRET` ve `WHATSAPP_VERIFY_TOKEN` tanımlı olmalıdır; aksi hâlde webhook istekleri reddedilir.
 
 **Tarayıcı denetimleri:** `e2e/README.md` (XSS taraması, erişilebilirlik, marka kontrastı, mobil taşma).
 
-## Davet kodu, e-posta doğrulaması ve WhatsApp onayı (ilk kurulum sonrası)
+## Davet kodu ve e-posta doğrulaması (ilk kurulum sonrası)
 
 - Kayıt **davet kodu** ister: ilk kodları yönetici olarak Ayarlar → Davet Kodları'ndan (API: `POST /api/admin/invites`) oluşturun. Kod yalnızca oluşturulurken bir kez gösterilir; veritabanında yalnızca özeti saklanır.
 - **E-posta doğrulaması zorunludur**: e-posta gönderimi (Brevo veya SMTP, yukarıdaki bölüm) ve `APP_BASE_URL` tanımlı olmalıdır; aksi halde yeni kullanıcılar giriş yapamaz. Önceden kayıtlı kullanıcılar migration ile doğrulanmış sayıldı.
-- WhatsApp asistanı yalnızca **admin onaylı** numaralara cevap verir; mevcut numaralar migration sonrası onaysızdır. Yönetici onayı: `GET/POST /api/admin/whatsapp-phones...` (arayüz: Ayarlar).
 - Ayrıntılı kurallar ve yeni özellik kontrol listesi: `skills/guvenlik-anayasasi/SKILL.md`.
 
 ## İki adımlı doğrulama (2FA)

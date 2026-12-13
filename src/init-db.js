@@ -56,7 +56,7 @@ module.exports = function createInitDB(ctx) {
             // ============================================
             // BILLING SCHEMA MIGRATION + PLAN UPSERT (her boot'ta idempotent)
             // 3 plan: Starter / Growth / Enterprise + kapsam limit, AI sorgu sayacı,
-            // WhatsApp telefon yönetimi, makbuz/e-fatura tablosu
+            // (eski) WhatsApp telefon tablosu ve makbuz/e-fatura tablosu
             // ============================================
             try {
                 // Superuser: yukselozdek@gmail.com — her zaman admin + is_superuser

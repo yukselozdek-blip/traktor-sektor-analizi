@@ -2,6 +2,14 @@
 
 ## Aralık 2026 — telefondan kullanım
 
+### 12 Aralık 2026 — WhatsApp kaldırıldı, paketler ABD dolarıyla yeniden kuruldu, tanıtım sayfası yenilendi
+- WhatsApp kanalı uygulamadan kaldırıldı: `/api/public/whatsapp/webhook`, n8n sorgu ucu `/api/public/assistant/sales-query`, `/api/billing/whatsapp*`, `/api/admin/whatsapp-phones*`, ayarlardaki numara onay kartı, yönetim panosundaki WhatsApp sayacı, n8n servisindeki WhatsApp iş akışlarının otomatik içe aktarılması ve `whatsapp_query` özellik bayrağı (migration 020). `whatsapp_phones` tablosu veri kaybı olmasın diye silinmedi; uygulama artık okumaz.
+- Paketler (fiyatlar USD, yıllık = 10 ay): Starter $29 / $290 (yüzeysel: genel pano, harita, marka ve HP özeti, model kataloğu, son 12 ay, 1 kullanıcı); Growth $149 / $1.490 (il, HP detay, satış, rakip, karşılaştırmalar, medya, iklim, sınırsız dışa aktarma, son 36 ay, yazılı yapay zekâ ayda 100 soru, 5 kullanıcı); Enterprise $499 / $4.990 (sesli sohbet, sınırsız yazılı yapay zekâ, sınırsız rakip, tüm geçmiş, API, 25 kullanıcı). Plan satırları açılışta `seed-data.js`'ten güncellenir.
+- Sesli sohbet yalnızca Enterprise: `/api/voice/*` artık `voice_assistant` özelliğini ister (yazılı yapay zekâ anahtarı yetmez). Önyüzde sesli giriş noktaları görünür kalır ama Enterprise olmayanlara "Sesli sohbet Enterprise paketinde" kilidi gösterilir; açılış küresi yerine ana sayfa açılır. Yönetici her şeyi görür; paket önizlemesindeyse önizlenen pakete göre davranılır.
+- Starter'da kilitlenen sayfalar: İl analizi, Satış analizi, Bölgesel mekanizasyon, TARMAKBİR. Kilit ekranı gereken paketi (Growth / Enterprise) söyler.
+- Tutarlar para birimine göre gösterilir (`formatMoney`): yeni ödemeler USD, eski TRY faturalar kendi para birimiyle.
+- Tanıtım sayfası (`/`) yenilendi: bölünmüş kahraman alanı ve sesli sohbet örneği, "Sesli sohbet" vitrini, aylık/yıllık fiyat seçici, paket karşılaştırma tablosu; WhatsApp kartı kaldırıldı. Giriş sayfasındaki paket önizlemesi de yeni paketlere göre güncellendi.
+
 ### 12 Aralık 2026 — Sesli görüşmede görsel çıkmama düzeltmesi, sekmeli görünüm
 - Sorun: satış sıralaması sorulunca model çoğu zaman genel veri aracını (`query_app_data`) çağırıyordu; bu araç görsel üretmediği için sesli cevap geliyor, ekranda tablo, grafik ya da harita açılmıyordu. Eski (yazılı) sesli yol da hiç görsel göndermiyordu.
 - Genel veri aracının tarifi daraltıldı: yalnız fiyat, ciro, teknik özellik, bayi gibi konular; satış adedi, sıralama, pazar payı ve iller için `query_sales` kullanılır. Canlı görüşme talimatına da yazıldı.

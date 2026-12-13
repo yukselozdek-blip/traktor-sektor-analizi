@@ -1,6 +1,6 @@
 'use strict';
 // DoS / girdi sınırı regresyon testleri: gövde limiti, AI analiz doğrulaması,
-// sales-query soru sınırı ve giriş numaralandırma/zamanlama korumaları.
+// ve giriş numaralandırma/zamanlama korumaları.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { startServer, SKIP_DB, SKIP_REASON } = require('./helpers');
@@ -8,7 +8,7 @@ const { startServer, SKIP_DB, SKIP_REASON } = require('./helpers');
 describe('DoS / girdi sınırları (HTTP)', { skip: SKIP_DB && SKIP_REASON }, () => {
     let s, admin;
     before(async () => {
-        s = await startServer({ env: { MINIMAX_API_KEY: 'test-key', WHATSAPP_QUERY_API_KEY: 'q-token' } });
+        s = await startServer({ env: { MINIMAX_API_KEY: 'test-key' } });
         admin = await s.createUserWithToken({ role: 'admin' }); // 1 login
     });
     after(async () => { if (s) await s.stop(); });
@@ -37,19 +37,6 @@ describe('DoS / girdi sınırları (HTTP)', { skip: SKIP_DB && SKIP_REASON }, ()
         assert.equal((await post({ type: 'model-region', question: 'x'.repeat(2001), context: {} })).status, 400);
         assert.equal((await post({ type: 'model-region', question: { a: 1 }, context: {} })).status, 400);
         assert.equal((await post({ type: 'bilinmeyen', context: {} })).status, 400);
-    });
-
-    it('sales-query: question tip ve uzunluk kontrolü', async () => {
-        const h = { 'x-query-token': 'q-token' };
-        const post = (body) => s.api('POST', '/api/public/assistant/sales-query', { headers: h, body });
-        assert.equal((await post({ question: 123 })).status, 400);
-        assert.equal((await post({ question: { a: 1 } })).status, 400);
-        assert.equal((await post({ question: ['x'] })).status, 400);
-        assert.equal((await post({ question: '   ' })).status, 400);
-        const long = await post({ question: 'a'.repeat(1001) });
-        assert.equal(long.status, 400);
-        assert.match(long.json.error, /1000/);
-        assert.equal((await s.api('POST', '/api/public/assistant/sales-query', { body: { question: 'x' } })).status, 401);
     });
 
     it('login: bilinmeyen e-posta ve kilitli hesap aynı genel 401 gövdesini verir', async () => {

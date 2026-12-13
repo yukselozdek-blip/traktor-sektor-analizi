@@ -23,9 +23,7 @@ bootstrap_workflow() {
   fi
 }
 
-bootstrap_workflow "whatsapp-sales-assistant" "/bootstrap/whatsapp-sales-assistant.json"
-bootstrap_workflow "whatsapp-sales-processor-v2" "/bootstrap/whatsapp-sales-processor.json"
-bootstrap_workflow "whatsapp-sales-processor-v3" "/bootstrap/whatsapp-sales-processor-v3.json"
-bootstrap_workflow "whatsapp-sales-processor-v4" "/bootstrap/whatsapp-sales-processor-v4.json"
+# WhatsApp satış asistanı iş akışları 2026-12'de kaldırıldı; artık otomatik içe aktarılmıyor.
+# Daha önce içe aktarılmış iş akışları n8n veritabanında kalır: n8n arayüzünden pasifleştirin.
 
 exec n8n start

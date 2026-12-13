@@ -1,5 +1,5 @@
 'use strict';
-// Yapılandırılmış satış sorgusu: asistanın (canlı sesli görüşme, yazılı sohbet, WhatsApp/telefon, web sohbeti)
+// Yapılandırılmış satış sorgusu: asistanın (canlı sesli görüşme, yazılı sohbet, web sohbeti)
 // sayısal satış sorularını serbest metinden SQL üretmeden, süzgeçleri birleştirerek kesin rakamla cevaplaması için.
 //
 // Kaynak: TÜİK tescil verisi (tuik_veri), model teknik verisiyle (teknik_veri: motor gücü, çekiş, kullanım alanı,
@@ -641,7 +641,7 @@ function createSalesQuery(pool, options) {
     return { run, clearCache: () => cache.clear() };
 }
 
-// ---------- serbest metinden yakalama (web sohbeti, WhatsApp, temel sesli mod) ----------
+// ---------- serbest metinden yakalama (web sohbeti, temel sesli mod) ----------
 const AMBIGUOUS_NUM = new Set(['bir', 'on', 'alti']);
 // Sayı kelimelerini rakama çevirir: "doksan ile yüz on beygir" → "90 ile 110 beygir".
 function digitizeNumberWords(text) {

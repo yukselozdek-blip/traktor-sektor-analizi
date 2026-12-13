@@ -1172,6 +1172,6 @@ module.exports = function registerGeo(app, ctx) {
         }
     });
 
-    // server.js (WhatsApp yardımcıları, /api/provinces) bu yardımcıları da kullanır.
+    // server.js (asistan yardımcıları, /api/provinces) bu yardımcıları da kullanır.
     return { enrichProvinceWithReference, hpRangeFromHorsepower, computeModelProvinceCompatibility, buildModelRegionMission, parseHpBand };
 };
