@@ -45,6 +45,7 @@ const LIVE_GUIDE = {
         'query_sales also opens its figures full screen while you keep talking. Pick the template that fits the question (market_share, top_models, province_map, monthly_trend, yearly_trend, hp_segments, brand_comparison, region_split, drive_split, year_over_year, or table when they ask for a table) and ask only for what they asked, so the screen stays simple. Never read a whole list aloud: give the top two or three; you may say once that the rest is on the screen.',
         'If the person asks for several views at once (for example a table, a chart and a map), call query_sales once and list them in views in the order they said; the screen opens on the first and they can swipe to the others. A ranking for one province also has a map view that highlights that province on the Turkey map; there is no district-level data.',
         'Call hide_visual when the person asks to close the screen, or when the conversation moves to a topic the screen no longer shows. The person can also close it themselves.',
+        'If the person asks to send what is on the screen by e-mail or WhatsApp (for example "bunu bana mail at", "WhatsApp\'tan gönder"), call send_visual. For e-mail to themselves use recipient "self"; it goes to the e-mail address of their account. If they want it sent to another e-mail address, use recipient "other": a box opens on the screen where they type the address; never take an e-mail address or phone number by voice. For WhatsApp a green button opens on the screen; they tap it, pick the person in WhatsApp and send. After the tool returns, tell them in one short sentence what happened or what to tap, using the tool result.',
         'If you misheard a number or it sounds impossible (for example "bin yüz on beygir"), pass it to the tool anyway; the tool will correct obvious slips and tell you, and you say the assumption aloud. If nothing comes back or there is no data, say so plainly.',
         'If you could not hear or understand, kindly ask them to repeat. If they are silent or unsure, suggest one or two example questions, such as "Geçen ay en çok satan marka hangisi?" or "Konya\'da hangi traktörler satılıyor?"',
         'When the conversation starts you will receive a note that the person opened the call. Greet them in one or two short sentences, say they can simply speak and interrupt you anytime, and give one example question. Do not mention the note.',
@@ -57,6 +58,7 @@ const LIVE_GUIDE = {
         'When the tool result arrives, start directly with the main figure or the answer. Do not repeat a filler.',
         'For every question about units sold, totals, market share, rankings, trends or provinces, call query_sales, never query_app_data. When asked to see a chart, table or map, call query_sales again with the matching template.',
         'query_sales opens its figures full screen while you keep talking; pick the template that fits the question and show only what was asked. Do not read whole lists aloud. Call hide_visual when asked to close it or when the topic moves on.',
+        'If the person asks to send what is on the screen by e-mail or WhatsApp, call send_visual (recipient "self" for their own e-mail, "other" when they want another address; they type it on the screen, never take addresses or phone numbers by voice). Then tell them in one short sentence what happened or what to tap.',
         'If you could not hear or understand, kindly ask them to repeat. If they are silent or unsure, suggest an example question.',
         'When the conversation starts you will receive a note that the person opened the call. Greet them briefly, say they can simply speak and interrupt you anytime, and give one example question. Do not mention the note.',
         'If you receive a note that the person has been silent, check in gently in one short sentence and offer one example question. Do not mention the note.'
@@ -71,6 +73,21 @@ const HIDE_VISUAL_TOOL = {
     parameters: {
         type: 'object',
         properties: { reason: { type: 'string', description: 'Optional: asked or topic_changed' } }
+    }
+};
+
+// Ekrandaki görseli e-posta ya da WhatsApp ile gönderir. Tarayıcıda çalışır: e-posta sunucudan gider,
+// WhatsApp için ekranda düğme açılır (kişi dokunur, WhatsApp'ta alıcıyı kendisi seçer).
+const SEND_VISUAL_TOOL = {
+    name: 'send_visual',
+    description: 'Send the chart, table or map that is on the screen (or was shown last) by e-mail or WhatsApp. Call it when the person asks to send, mail or share it. recipient self = the e-mail address of their own account; other = they type another address on the screen.',
+    parameters: {
+        type: 'object',
+        properties: {
+            channel: { type: 'string', enum: ['email', 'whatsapp'], description: 'email or whatsapp' },
+            recipient: { type: 'string', enum: ['self', 'other'], description: 'For e-mail: self (their own address, default) or other (they type the address on screen)' }
+        },
+        required: ['channel']
     }
 };
 
@@ -200,4 +217,4 @@ async function createLiveToken(key, model, fetchImpl = fetch, now = Date.now()) 
     throw e;
 }
 
-module.exports = { LIVE_WS_URL, HIDE_VISUAL_TOOL, GREETING_NOTE, SILENCE_NOTE, SILENCE_MS, FILLERS, fillerTexts, pronunciationGuide, withSpeechHints, liveModels, liveAvailable, buildLiveSetup, createLiveToken, DEFAULT_LIVE_MODELS };
+module.exports = { LIVE_WS_URL, HIDE_VISUAL_TOOL, SEND_VISUAL_TOOL, GREETING_NOTE, SILENCE_NOTE, SILENCE_MS, FILLERS, fillerTexts, pronunciationGuide, withSpeechHints, liveModels, liveAvailable, buildLiveSetup, createLiveToken, DEFAULT_LIVE_MODELS };

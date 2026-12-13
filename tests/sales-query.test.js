@@ -197,11 +197,11 @@ describe('Satış sorgusu: sesli asistana bağlanma', () => {
         return res;
     };
 
-    it('canlı görüşme ayarında query_sales ve hide_visual araçları var, query_app_data da kalıyor', async () => {
+    it('canlı görüşme ayarında query_sales, hide_visual ve send_visual araçları var, query_app_data da kalıyor', async () => {
         const r = await call('POST /api/voice/live/session', { user: { id: 3 }, body: { lang: 'tr' } });
         assert.equal(r.statusCode, 200, JSON.stringify(r.body));
         const names = r.body.setup.tools[0].functionDeclarations.map(d => d.name);
-        assert.deepEqual(names, ['query_sales', 'hide_visual', 'query_app_data']);
+        assert.deepEqual(names, ['query_sales', 'hide_visual', 'send_visual', 'query_app_data']);
         const hide = r.body.setup.tools[0].functionDeclarations[1];
         assert.deepEqual(Object.keys(hide.parameters.properties), ['reason'], 'boş şema gönderilmez');
         assert.equal(hide.parameters.required, undefined);
